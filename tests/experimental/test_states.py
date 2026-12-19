@@ -1064,3 +1064,29 @@ class TestSetUpBeforeTimeMoves:
 
         assert wolf.energy == pytest.approx(90.0)
         assert wolf.fired == [pytest.approx(5.0)]
+
+    def test_agent_created_in_step_loop(self) -> None:
+        """An agent born in step() starts then, also when the model is driven by step()."""
+        wolf_class = self.Wolf
+
+        class Breeder(Model):
+            def step(self) -> None:
+                if self.time == 2:
+                    self.pup = wolf_class(self)
+
+        model = Breeder(rng=1)
+        for _ in range(10):
+            model.step()
+
+        assert model.pup.energy == pytest.approx(92.0)
+        assert model.pup.fired == [pytest.approx(7.0)]
+
+    def test_agent_created_inside_batch(self) -> None:
+        """Creating an agent inside a batch does not delay its set-up."""
+        model = Model(rng=1)
+        with model.batch():
+            wolf = self.Wolf(model)
+        model.run_for(10)
+
+        assert wolf.energy == pytest.approx(90.0)
+        assert wolf.fired == [pytest.approx(5.0)]
