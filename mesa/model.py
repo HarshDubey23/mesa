@@ -142,6 +142,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         self._event_list: EventList = EventList()
         # Strong references to active EventGenerators (prevent GC)
         self._event_generators: set[EventGenerator] = set()
+        # Agents whose ContinuousStates are set up before time next moves
+        self._pending_states: list = []
 
         if isinstance(scenario, Scenario) and rng is not None:
             raise ValueError("Pass either rng or scenario, not both.")
@@ -178,6 +180,14 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         """Advance time by one unit, processing any scheduled events."""
         self._advance_time(self.time + 1)
 
+    def _set_up_pending_states(self) -> None:
+        """Set up the ContinuousStates of agents created since time last moved."""
+        pending, self._pending_states = self._pending_states, []
+        for agent in pending:
+            if not agent._removed:
+                for state in agent._continuous_states:
+                    state.get_rate(agent)
+
     def _advance_time(self, until: float) -> None:
         """Advance time to the given point, processing events along the way.
 
@@ -211,6 +221,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 event = None
             due = event is not None and event.time <= until
             target = event.time if due else until
+
+            # Set up the states of new agents while time is still the time they
+            # were created at: every __init__ has finished, and nothing has moved
+            if self._pending_states and target != self._time:
+                self._set_up_pending_states()
 
             # self._time is where the Observable model.time keeps its value;
             # reading it directly keeps this loop cheap

@@ -58,6 +58,8 @@ class Agent[M: Model]:
     _repr_excluded_fields: ClassVar[set[str]] = {"model", "current_action", "unique_id"}
     # Locations declared on the class, see mesa.experimental.locations
     _mesa_locations: ClassVar[tuple] = ()
+    # ContinuousStates declared on the class, see mesa.experimental.states
+    _continuous_states: ClassVar[tuple] = ()
 
     def __init_subclass__(cls, **kwargs):
         """Called when Agent is subclassed, collecting its declared locations."""
@@ -83,6 +85,8 @@ class Agent[M: Model]:
         self.model: M = model
         self.unique_id = None
         self.model.register_agent(self)
+        if self._continuous_states:
+            self.model._pending_states.append(self)
 
         # Only models with agent datasets pay for the registry call
         registry = self.model.data_registry

@@ -90,6 +90,8 @@ class ContinuousState(BaseObservable):
         super().__set_name__(owner, name)
         self.private_state_name = f"_{name}_continuous_state"
         self.rate_name = f"{name}_rate"
+        # Agents of this class set this state up before model time first moves
+        owner._continuous_states = (*getattr(owner, "_continuous_states", ()), self)
 
         # Guard against collisions in both the dynamic dict and memory-optimized slots
         collision = self.rate_name in owner.__dict__

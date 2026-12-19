@@ -913,3 +913,127 @@ class TestDeepcopy:
 
         assert reservoir.level == pytest.approx(20.0)
         assert reservoir_copy.level == pytest.approx(40.0)
+
+
+class TestSetUpBeforeTimeMoves:
+    """A state that nothing reads is set up before model time first moves."""
+
+    class Wolf(Agent, HasEmitters):
+        """An agent whose state is never read during __init__."""
+
+        energy = ContinuousState(fallback_value=100.0, rate=-1.0)
+        low = Threshold(
+            state=energy, limit=95.0, callback="on_low", direction="falling"
+        )
+
+        def __init__(self, model: Model) -> None:
+            """Create the agent without touching the state."""
+            super().__init__(model)
+            self.fired = []
+
+        def on_low(self, *args) -> None:
+            """Record when the threshold fires."""
+            self.fired.append(self.model.time)
+
+    class Eater(Agent, HasEmitters):
+        """An agent whose rate depends on an Observable assigned in __init__."""
+
+        metabolism = Observable()
+        energy = ContinuousState(
+            fallback_value=100.0, rate=lambda self: -self.metabolism
+        )
+
+        def __init__(self, model: Model) -> None:
+            """Assign the rate's dependency after Agent.__init__ has run."""
+            super().__init__(model)
+            self.metabolism = 1.0
+
+    class Tram(Agent, HasEmitters):
+        """Chained states: the rate of position is speed."""
+
+        speed = ContinuousState(fallback_value=0.0, rate=2.0)
+        position = ContinuousState(fallback_value=0.0, rate=lambda self: self.speed)
+
+    def test_value_does_not_depend_on_first_read(self) -> None:
+        """An agent read late agrees with one read at creation."""
+        model = Model(rng=1)
+        read_early, read_late = self.Wolf(model), self.Wolf(model)
+        assert read_early.energy == pytest.approx(100.0)
+
+        model.run_for(10)
+
+        assert read_early.energy == pytest.approx(90.0)
+        assert read_late.energy == pytest.approx(90.0)
+
+    def test_threshold_fires_without_any_read(self) -> None:
+        """A threshold on a state that nothing reads fires at the crossing."""
+        model = Model(rng=1)
+        wolf = self.Wolf(model)
+
+        model.run_for(20)
+
+        assert wolf.fired == [pytest.approx(5.0)]
+
+    def test_rate_change_before_first_read_is_tracked(self) -> None:
+        """A rate dependency that changes before the first read takes effect then."""
+        model = Model(rng=1)
+        eater = self.Eater(model)
+        model.run_for(5)
+        eater.metabolism = 3.0
+        model.run_for(5)
+
+        assert eater.energy == pytest.approx(80.0)
+
+    def test_chained_state_read_late(self) -> None:
+        """Position follows speed from creation, not from the first read."""
+        model = Model(rng=1)
+        tram = self.Tram(model)
+
+        model.run_for(10)
+
+        assert tram.position == pytest.approx(100.0)
+
+    def test_rate_may_read_model_attributes_set_after_the_agents(self) -> None:
+        """Set-up waits until the model's __init__ has finished too."""
+
+        class Decayer(Agent, HasEmitters):
+            energy = ContinuousState(
+                fallback_value=100.0, rate=lambda self: -self.model.decay
+            )
+
+        class World(Model):
+            def __init__(self) -> None:
+                super().__init__(rng=1)
+                self.decayer = Decayer(self)
+                self.decay = 2.0
+
+        world = World()
+        world.run_for(10)
+
+        assert world.decayer.energy == pytest.approx(80.0)
+
+    def test_agent_created_mid_run_starts_at_creation(self) -> None:
+        """An agent created by an event starts at that event's time."""
+        wolf_class = self.Wolf
+
+        class Spawner(Model):
+            def spawn(self) -> None:
+                self.born = wolf_class(self)
+
+        model = Spawner(rng=1)
+        model.schedule_event(model.spawn, at=5)
+        model.run_for(15)
+
+        assert model.born.energy == pytest.approx(90.0)
+        assert model.born.fired == [pytest.approx(10.0)]
+
+    def test_removed_agent_is_not_set_up(self) -> None:
+        """An agent removed before time moves is skipped and never fires."""
+        model = Model(rng=1)
+        wolf = self.Wolf(model)
+        wolf.remove()
+
+        model.run_for(20)
+
+        assert wolf.fired == []
+        assert model._pending_states == []
