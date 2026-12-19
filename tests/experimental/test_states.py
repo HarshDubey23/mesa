@@ -1090,3 +1090,25 @@ class TestSetUpBeforeTimeMoves:
 
         assert wolf.energy == pytest.approx(90.0)
         assert wolf.fired == [pytest.approx(5.0)]
+
+    def test_threshold_due_before_the_next_event(self) -> None:
+        """A crossing that set-up finds before the next step still fires on time."""
+
+        class Fast(Agent, HasEmitters):
+            level = ContinuousState(fallback_value=-0.95, rate=2.55)
+            up = Threshold(
+                state=level, limit=0.16, callback="on_up", direction="rising"
+            )
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.fired = []
+
+            def on_up(self) -> None:
+                self.fired.append(self.model.time)
+
+        model = Model(rng=1)
+        fast = Fast(model)
+        model.run_for(5)
+
+        assert fast.fired == [pytest.approx(1.11 / 2.55)]

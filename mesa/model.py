@@ -226,6 +226,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             # were created at: every __init__ has finished, and nothing has moved
             if self._pending_states and target != self._time:
                 self._set_up_pending_states()
+                # a threshold armed by the set-up may be due before target
+                continue
 
             # self._time is where the Observable model.time keeps its value;
             # reading it directly keeps this loop cheap
