@@ -1037,3 +1037,30 @@ class TestSetUpBeforeTimeMoves:
 
         assert wolf.fired == []
         assert model._pending_states == []
+
+    def test_works_with_has_emitters_listed_first(self) -> None:
+        """Set-up runs after every __init__, so the base-class order does not matter."""
+
+        class Wolf(HasEmitters, Agent):
+            metabolism = Observable()
+            energy = ContinuousState(
+                fallback_value=100.0, rate=lambda self: -self.metabolism
+            )
+            low = Threshold(
+                state=energy, limit=95.0, callback="on_low", direction="falling"
+            )
+
+            def __init__(self, model: Model) -> None:
+                super().__init__(model)
+                self.metabolism = 1.0
+                self.fired = []
+
+            def on_low(self, *args) -> None:
+                self.fired.append(self.model.time)
+
+        model = Model(rng=1)
+        wolf = Wolf(model)
+        model.run_for(10)
+
+        assert wolf.energy == pytest.approx(90.0)
+        assert wolf.fired == [pytest.approx(5.0)]
