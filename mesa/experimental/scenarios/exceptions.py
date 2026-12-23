@@ -168,6 +168,26 @@ class ScenarioNotReadyException(MesaException):
         self.run_id = run_id
 
 
+class ScenarioOutputLostException(MesaException):
+    """Raised when a succeeded run's rows are no longer (all) in the store."""
+
+    def __init__(self, run_id: RunId, output: str, expected: int, found: int):
+        """Initialize a scenario-output-lost exception.
+
+        Args:
+            run_id: the RunId whose output is incomplete
+            output: name of the incomplete output
+            expected: number of rows the run wrote
+            found: number of rows read back
+        """
+        super().__init__(
+            f"Run {run_id} succeeded and wrote {expected} rows to {output!r}, "
+            f"but the store holds {found}"
+        )
+        self.run_id = run_id
+        self.output = output
+
+
 class ScenarioFailedException(MesaException):
     """Raised when a failed run's output is requested."""
 

@@ -7,6 +7,7 @@ from .exceptions import (
     ScenarioFailedException,
     ScenarioNotFoundException,
     ScenarioNotReadyException,
+    ScenarioOutputLostException,
 )
 from .runner import RunConfiguration, run_scenarios
 from .scenario import Scenario, rescale_samples
@@ -23,6 +24,7 @@ __all__ = [
     "ScenarioFailedException",
     "ScenarioNotFoundException",
     "ScenarioNotReadyException",
+    "ScenarioOutputLostException",
     "Store",
     "rescale_samples",
     "run_scenarios",

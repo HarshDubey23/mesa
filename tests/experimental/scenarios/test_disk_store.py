@@ -21,6 +21,7 @@ from mesa.experimental.scenarios import (
     ScenarioFailedException,
     ScenarioNotFoundException,
     ScenarioNotReadyException,
+    ScenarioOutputLostException,
     disk_writer,
     run_scenarios,
     store_metadata,
@@ -134,7 +135,7 @@ def test_mark_succeeded_writes_through_to_status_log(populated_disk_store):
     assert store.check_status(run_id) == Status.SUCCEEDED
     logged = store_metadata.read_status(store.store_dir)
     assert logged[run_id] == store_metadata.StatusEntry(
-        Status.SUCCEEDED, None, store.session
+        Status.SUCCEEDED, None, store.session, {"results": 1}
     )
 
 
@@ -147,7 +148,7 @@ def test_mark_failed_writes_through_to_status_log(populated_disk_store):
     store.mark_failed(run_id, failure)
 
     assert store.check_status(run_id) == Status.FAILED
-    logged_status, logged_failure, logged_session = store_metadata.read_status(
+    logged_status, logged_failure, logged_session, _ = store_metadata.read_status(
         store.store_dir
     )[run_id]
     assert logged_status == Status.FAILED
@@ -164,7 +165,7 @@ def test_mark_aborted_writes_through_to_status_log(populated_disk_store):
     store.mark_aborted(run_id, failure)
 
     assert store.check_status(run_id) == Status.ABORTED
-    logged_status, logged_failure, logged_session = store_metadata.read_status(
+    logged_status, logged_failure, logged_session, _ = store_metadata.read_status(
         store.store_dir
     )[run_id]
     assert logged_status == Status.ABORTED
@@ -402,6 +403,39 @@ def test_from_directory_rejects_mismatched_store_format_version(
 
     with pytest.raises(ValueError, match="format version"):
         DiskStore.from_directory(tmp_path, Scenario)
+
+
+# ============================================================
+# Rows that are lost after the run succeeded
+# ============================================================
+
+
+@pytest.mark.parametrize("lost", ["all rows", "file"])
+def test_lost_rows_raise_instead_of_reading_as_empty(populated_disk_store, lost):
+    """A run whose rows are gone raises, a run that had none reads back empty."""
+    store, scenarios = populated_disk_store
+    full, empty = (RunId(s.scenario_id, s.replication_id) for s in scenarios[:2])
+    for run_id, deaths in ((full, [3, 7]), (empty, [])):
+        outcome = {
+            "model": pd.DataFrame({"x": [1, 2]}),
+            "deaths": pd.DataFrame({"time": deaths}, dtype="int64"),
+        }
+        store.mark_succeeded(store.writer().to_reference(run_id, outcome))
+    store.close()
+    loaded = DiskStore.from_directory(store.store_dir, Scenario)
+    assert loaded._lost() == []
+
+    # only the deaths are lost, as when a node crashes before they are on disk
+    for path in (store.store_dir / "outputs" / "deaths").iterdir():
+        if lost == "file":
+            path.unlink()
+        else:
+            path.write_bytes(b"")
+
+    with pytest.raises(ScenarioOutputLostException, match=r"2 rows to 'deaths'.*0"):
+        loaded.retrieve_output(full)
+    assert loaded.retrieve_output(empty)["model"]["x"].tolist() == [1, 2]
+    assert loaded._lost() == [full]
 
 
 # ============================================================

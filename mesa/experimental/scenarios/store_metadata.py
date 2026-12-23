@@ -48,7 +48,9 @@ if TYPE_CHECKING:
 #: Mesa's own information, and its ``rng`` block holds the full state of the
 #: seed sequence and, for a generator that was already drawn from, its current
 #: state.
-STORE_FORMAT_VERSION = 4
+#: Version 5: a SUCCEEDED line in ``status.log`` records the number of ``rows``
+#: the run wrote to each output.
+STORE_FORMAT_VERSION = 5
 
 STORE_MANIFEST = "store.json"
 SCENARIOS_MANIFEST = "scenarios.json"
@@ -301,6 +303,7 @@ class StatusEntry(NamedTuple):
     status: Status
     failure: FailureInfo | None
     session: str
+    rows: dict[str, int] | None = None
 
 
 def _drop_torn_tail(path: Path) -> None:
@@ -360,6 +363,7 @@ class StatusLog:
         failure: FailureInfo | None = None,
         *,
         session: str,
+        rows: dict[str, int] | None = None,
     ) -> None:
         """Append one status line.
 
@@ -369,6 +373,7 @@ class StatusLog:
             failure: failure info from the current run.
             session: the session that produced this status. For SUCCEEDED
                 this is the session whose files hold the run's data.
+            rows: number of rows a SUCCEEDED run wrote to each output.
         """
         line: dict[str, Any] = {
             "scenario_id": run_id.scenario_id,
@@ -376,6 +381,8 @@ class StatusLog:
             "status": status.value,
             "session": session,
         }
+        if rows is not None:
+            line["rows"] = rows
         if failure is not None:
             line["failure"] = {
                 "origin": failure.origin.value,
@@ -421,8 +428,9 @@ def read_status(
     Args:
         store_dir: root directory of the store.
 
-    Tolerates exactly one torn line: the final one, which a hard kill of the
-    root mid-append can leave behind. It is dropped with a warning — the run
+    Tolerates exactly one torn line: a final one without a newline, which a hard
+    kill of the root mid-append can leave behind. It is dropped with a warning,
+    even if it is valid JSON, because ``StatusLog`` cuts it off as well. The run
     it recorded simply reads as PENDING, which resume handles by re-running.
     A malformed line anywhere *before* the tail is not a torn-tail artifact
     but corruption, and raises.
@@ -438,21 +446,19 @@ def read_status(
     if not path.exists():
         return result
 
-    lines = path.read_text().splitlines()
-    last = len(lines) - 1
+    content = path.read_bytes()
+    lines = content.splitlines()
+    if content and not content.endswith(b"\n"):
+        lines.pop()
+        warnings.warn(
+            f"dropping torn final line of {STATUS_LOG}", UserWarning, stacklevel=2
+        )
     for i, raw in enumerate(lines):
         if not raw.strip():
             continue
         try:
             entry = json.loads(raw)
         except json.JSONDecodeError as e:
-            if i == last:
-                warnings.warn(
-                    f"dropping torn final line of {STATUS_LOG}",
-                    UserWarning,
-                    stacklevel=2,
-                )
-                break
             raise ValueError(
                 f"corrupt {STATUS_LOG}: undecodable line {i + 1} of "
                 f"{len(lines)} is not a torn tail"
@@ -467,5 +473,7 @@ def read_status(
                 message=f["message"],
                 traceback=f["traceback"],
             )
-        result[run_id] = StatusEntry(Status(entry["status"]), failure, entry["session"])
+        result[run_id] = StatusEntry(
+            Status(entry["status"]), failure, entry["session"], entry.get("rows")
+        )
     return result

@@ -51,6 +51,8 @@ the two. The design makes every such outcome safe without any rollback:
 
 What the status line does not guarantee, unless ``durability="fsync"``, is that
 the data survived a crash of the *node* the worker ran on (see ``DiskStore``).
+The line does say how many rows the run wrote to each output, so
+``retrieve_output`` raises when they are not all there.
 """
 
 from __future__ import annotations
@@ -78,6 +80,7 @@ from mesa.experimental.scenarios.exceptions import (
     ScenarioFailedException,
     ScenarioNotFoundException,
     ScenarioNotReadyException,
+    ScenarioOutputLostException,
 )
 from mesa.experimental.scenarios.store import ID_COLUMNS, RunId, RunRecord, Status
 
@@ -203,6 +206,9 @@ class DiskStore:
         # is what makes the SUCCEEDED status line the commit point.
         self._commit_session: dict[RunId, str] = {}
 
+        # For each SUCCEEDED run, the number of rows it wrote to each output.
+        self._rows: dict[RunId, dict[str, int]] = {}
+
         # status.log handle, opened on the first status write and closed by
         # close() or, as a safety net, by the finalizer.
         self._status_log: store_metadata.StatusLog | None = None
@@ -269,6 +275,7 @@ class DiskStore:
 
         self._records = {}
         self._commit_session = {}
+        self._rows = {}
         for scenario in scenarios:
             run_id = RunId(scenario.scenario_id, scenario.replication_id)
             entry = statuses.get(run_id)
@@ -278,6 +285,7 @@ class DiskStore:
                 status, failure = entry.status, entry.failure
                 if status == Status.SUCCEEDED:
                     self._commit_session[run_id] = entry.session
+                    self._rows[run_id] = entry.rows or {}
             self._records[run_id] = RunRecord(
                 scenario=scenario, status=status, failure=failure
             )
@@ -355,7 +363,7 @@ class DiskStore:
         outcome is already on disk in the worker's Arrow files. Only status is
         recorded here; the output is resolved lazily by ``retrieve_output``.
         """
-        self._record_status(ref.run_id, Status.SUCCEEDED, None)
+        self._record_status(ref.run_id, Status.SUCCEEDED, None, rows=ref.rows)
 
     def mark_failed(self, run_id: RunId, failure: FailureInfo) -> None:
         """Record that a run failed, with diagnostics."""
@@ -366,7 +374,11 @@ class DiskStore:
         self._record_status(run_id, Status.ABORTED, failure)
 
     def _record_status(
-        self, run_id: RunId, status: Status, failure: FailureInfo | None
+        self,
+        run_id: RunId,
+        status: Status,
+        failure: FailureInfo | None,
+        rows: dict[str, int] | None = None,
     ) -> None:
         """Write one status transition through to the log and the record.
 
@@ -377,13 +389,17 @@ class DiskStore:
         if record is None:
             raise ScenarioNotFoundException(run_id)
         self._check_writable()
-        self._get_status_log().append(run_id, status, failure, session=self.session)
+        self._get_status_log().append(
+            run_id, status, failure, session=self.session, rows=rows
+        )
         record.status = status
         record.failure = failure
         if status == Status.SUCCEEDED:
             self._commit_session[run_id] = self.session
+            self._rows[run_id] = rows or {}
         else:
             self._commit_session.pop(run_id, None)
+            self._rows.pop(run_id, None)
 
     def _check_writable(self) -> None:
         """Raise if this store can't be written to.
@@ -491,11 +507,13 @@ class DiskStore:
         Every output present in that session appears as a key. A frame may be
         empty (zero rows): the run wrote a valid zero-row batch, or — in
         sweeps where not every run produces every output — the run never
-        wrote to that output at all. The two are indistinguishable on read
-        (the reference is key-only; per-run output membership is not
-        recorded). The frame carries the output's *unified* schema (columns
+        wrote to that output at all. The frame carries the output's *unified* schema (columns
         as reconciled across workers), which equals the run's original
         columns in the common stable-schema case.
+
+        Raises ``ScenarioOutputLostException`` if an output holds fewer or more
+        rows of this run than it wrote, for example because the worker's node
+        crashed or a file was not copied along.
 
         Note: this reads *every* worker file of the session on each call — no
         assembled table is cached — so retrieving N runs individually re-reads
@@ -523,7 +541,33 @@ class DiskStore:
                 pc.equal(table["replication_id"], run_id.replication_id),
             )
             result[output_name] = table.filter(keep).to_pandas()
+
+        for name, expected in self._rows[run_id].items():
+            found = len(result.get(name, ()))
+            if found != expected:
+                raise ScenarioOutputLostException(run_id, name, expected, found)
         return result
+
+    def _lost(self) -> list[RunId]:
+        """Return the succeeded runs whose rows are not all in the store.
+
+        Reads every output once. Resume can run these again.
+        """
+        found: dict[tuple[str, str, RunId], int] = {}
+        for session in set(self._commit_session.values()):
+            for name, table in self._read_all_outputs(session).items():
+                counts = table.group_by(list(ID_COLUMNS)).aggregate([([], "count_all")])
+                for row in counts.to_pylist():
+                    run_id = RunId(row["scenario_id"], row["replication_id"])
+                    found[(session, name, run_id)] = row["count_all"]
+        return [
+            run_id
+            for run_id, rows in self._rows.items()
+            if any(
+                found.get((self._commit_session[run_id], name, run_id), 0) != expected
+                for name, expected in rows.items()
+            )
+        ]
 
     @staticmethod
     def _session_glob(session: str) -> str:

@@ -404,9 +404,13 @@ class DiskReference:
     Carries no path and no payload: the data lives in this worker's Arrow
     files, and retrieval is a filter on the whole-sweep read by ``run_id``.
     Pickleable and tiny, so returning the data as payload to the root is redundant.
+
+    ``rows`` holds the number of rows the run wrote to each output. The store
+    records it with the status, so rows that are lost later can be detected.
     """
 
     run_id: RunId
+    rows: dict[str, int] | None = None
 
     @property
     def payload(self) -> None:
@@ -560,7 +564,9 @@ class DiskStreamWriter:
             for name in batches:
                 self._sync_stream(name)
 
-        return DiskReference(run_id)
+        return DiskReference(
+            run_id, {name: batch.num_rows for name, batch in batches.items()}
+        )
 
     @staticmethod
     def _validate_name(name: str) -> None:

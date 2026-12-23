@@ -461,7 +461,7 @@ def test_append_and_read_status_basic(tmp_path):
     result = read_status(tmp_path)
 
     assert result[run_ok] == StatusEntry(Status.SUCCEEDED, None, "s0")
-    status, recovered_failure, _ = result[run_bad]
+    status, recovered_failure, _, _ = result[run_bad]
     assert status == Status.FAILED
     assert recovered_failure == failure
 
@@ -511,6 +511,20 @@ def test_status_log_cuts_off_a_torn_tail_before_appending(tmp_path):
 
     result = read_status(tmp_path)
     assert set(result) == {RunId(0, -1), RunId(2, -1), RunId(3, -1)}
+
+
+def test_line_without_its_newline_is_torn_for_reading_and_appending(tmp_path):
+    """A kill just before the newline leaves valid JSON, which counts as torn too."""
+    append_status(tmp_path, RunId(0, -1), Status.SUCCEEDED)
+    append_status(tmp_path, RunId(1, -1), Status.SUCCEEDED)
+    path = tmp_path / STATUS_LOG
+    path.write_bytes(path.read_bytes()[:-1])
+
+    with pytest.warns(UserWarning, match="torn"):
+        assert set(read_status(tmp_path)) == {RunId(0, -1)}
+    with pytest.warns(UserWarning, match="torn"):
+        append_status(tmp_path, RunId(2, -1), Status.SUCCEEDED)
+    assert set(read_status(tmp_path)) == {RunId(0, -1), RunId(2, -1)}
 
 
 def test_read_status_corrupt_line_not_at_tail_raises(tmp_path):
