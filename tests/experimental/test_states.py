@@ -214,3 +214,42 @@ def test_validation(model):
         sheep.energy.when_below(math.nan, sheep.on_hungry)
     model.run_for(100)
     assert sheep.fired == [(80, 20)]
+
+
+def test_a_rejected_value_at_the_limit_changes_nothing(model):
+    """The callback that is due at this moment runs once."""
+
+    def reject():
+        with pytest.raises(ValueError, match="finite"):
+            sheep.energy.value = math.nan
+
+    model.schedule_event(reject, at=80)
+    sheep = Sheep(model)
+    model.run_for(100)
+    assert sheep.fired == [(80, 20)]
+
+
+def test_many_agents_watch_one_state(model):
+    """Only the next crossing is scheduled, and each agent is called at its own limit."""
+
+    class Plant(Agent):
+        def __init__(self, model, limit):
+            super().__init__(model)
+            self.limit = limit
+            model.temperature.when_above(limit, self.wilt)
+
+        def wilt(self):
+            wilted.append((self.model.time, self.limit))
+
+    wilted = []
+    model.temperature = ContinuousState(model, 0, rate=1)
+    before = len(model._event_list)
+    limits = [7, 3, 9, 3, 1, 8]
+    for limit in limits:
+        Plant(model, limit)
+    assert len(model._event_list) == before + 1
+
+    model.run_for(5)
+    model.temperature.rate = 2
+    model.run_for(5)
+    assert wilted == [(1, 1), (3, 3), (3, 3), (6, 7), (6.5, 8), (7, 9)]
