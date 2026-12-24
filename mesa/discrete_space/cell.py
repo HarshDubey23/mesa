@@ -122,7 +122,13 @@ class Cell:
         Args:
             other (Cell): other cell to connect to
 
+        Raises:
+            ValueError: If one of the cells has no coordinate, because it isn't in
+                a space.
+
         """
+        if self.coordinate is None or other.coordinate is None:
+            raise ValueError("Add a cell to the space before you connect it.")
         self._clear_cache()
         self.connections[other.coordinate] = other
 

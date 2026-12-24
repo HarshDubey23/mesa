@@ -208,10 +208,8 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         """Raise if the cell can't be added to this space."""
         base = self.cell_klass.__bases__[0]
         if type(cell) is self.cell_klass:
-            # Only a cell that was removed from this space can be added again
-            if self._cells.get(cell.coordinate) is cell:
-                raise ValueError(f"{cell} is already in this space.")
-        elif type(cell) is not base:
+            raise ValueError(f"{cell} is already in this space.")
+        if type(cell) is not base:
             raise TypeError(
                 f"The cells of this space are of class {base.__name__}. Got a "
                 f"{type(cell).__name__} of another class, or of another space."
@@ -248,6 +246,12 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         for neighbor in neighbors.cells:
             neighbor.disconnect(cell)
             cell.disconnect(neighbor)
+        self._release_cell(cell)
+
+    def _release_cell(self, cell: T) -> None:
+        """Make a removed cell the same as one that was never in a space."""
+        cell.__class__ = self.cell_klass.__bases__[0]
+        cell.coordinate = None
 
     def _validate_cell_removal(self, cell: T) -> None:
         """Ensure a cell belongs to this space and is empty before removal."""

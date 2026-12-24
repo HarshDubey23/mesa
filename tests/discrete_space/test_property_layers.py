@@ -248,6 +248,41 @@ def test_coordinates_are_not_reused(kind):
 
 
 @pytest.mark.parametrize("kind", CHANGING)
+def test_removed_cell_can_be_added_to_a_copy(kind):
+    """A removed cell can come back in the model and in every copy of it."""
+    space = SPACES[kind]()
+    removed = space[1]
+    space.remove_cell(removed)
+
+    for new_space, cell in [*_copies((space, removed)), (space, removed)]:
+        new_space.add_cell(cell)
+        new_space.add_connection(cell, new_space[0])
+        assert cell in new_space.all_cells
+        assert type(cell) is new_space.cell_klass
+
+
+@pytest.mark.parametrize("kind", CHANGING)
+def test_connect_only_cells_that_are_in_a_space(kind):
+    """Connections are stored by coordinate, which a new cell doesn't have yet."""
+    space = SPACES[kind]()
+    before = {cell: dict(cell.connections) for cell in space}
+    edges = list(space.G.edges) if isinstance(space, Network) else None
+    cell = _new_cell(space)
+
+    for pair in [(cell, space[0]), (space[0], cell)]:
+        with pytest.raises(ValueError, match="before you connect it"):
+            space.add_connection(*pair)
+    assert {cell: cell.connections for cell in space} == before
+    assert not cell.connections
+    if edges is not None:
+        assert list(space.G.edges) == edges
+
+    space.add_cell(cell)
+    space.add_connection(space[0], cell)
+    assert cell in space[0].neighborhood
+
+
+@pytest.mark.parametrize("kind", CHANGING)
 def test_add_cell_refuses_other_cells(kind):
     """A cell of another class or space, or one that is already in it, raises."""
     space = SPACES[kind]()
