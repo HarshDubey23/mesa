@@ -595,6 +595,35 @@ def test_unify_raises_on_cross_worker_schema_conflict_when_configured(tmp_path):
         store._read_one_output("results", "s0")
 
 
+@pytest.mark.filterwarnings("ignore:unifying")
+@pytest.mark.parametrize("other", ["never", True])
+def test_runs_are_readable_when_worker_types_cannot_be_combined(
+    populated_disk_store, other
+):
+    """A run can be read when another worker wrote a type that doesn't fit."""
+    store, scenarios = populated_disk_store
+    output_dir = store.store_dir / "outputs" / "results"
+    written = {}
+    for scenario, value in zip(scenarios, [1.5, other]):
+        run_id = RunId(scenario.scenario_id, scenario.replication_id)
+        written[run_id] = value
+        table = pa.table(
+            {
+                "scenario_id": [run_id.scenario_id],
+                "replication_id": [run_id.replication_id],
+                "value": [value],
+            }
+        )
+        name = f"worker-{store.session}-{run_id.scenario_id}.arrow"
+        _write_worker_file(output_dir, name, table)
+        store.mark_succeeded(DiskReference(run_id, {"results": 1}))
+
+    assert len(written) == 2
+    for run_id, value in written.items():
+        frame = store.retrieve_output(run_id)["results"]
+        assert frame["value"].tolist() == [value]
+
+
 def test_unify_no_conflict_when_worker_schemas_match(tmp_path):
     """Two worker files with identical schemas concatenate without any warning."""
     store = DiskStore(tmp_path)

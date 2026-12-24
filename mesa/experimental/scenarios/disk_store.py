@@ -684,12 +684,8 @@ class DiskStore:
 
         result: dict[str, pd.DataFrame] = {}
         session = self._commit_session[run_id]
-        for output_name, table in self._read_all_outputs(session).items():
-            keep = pc.and_(
-                pc.equal(table["scenario_id"], run_id.scenario_id),
-                pc.equal(table["replication_id"], run_id.replication_id),
-            )
-            result[output_name] = table.filter(keep).to_pandas()
+        for output_name, table in self._read_all_outputs(session, run_id).items():
+            result[output_name] = table.to_pandas()
 
         incomplete = [
             name
@@ -715,8 +711,8 @@ class DiskStore:
             p.name for p in outputs_dir.iterdir() if p.is_dir() and any(p.glob(pattern))
         )
 
-    def _read_all_outputs(self, session: str) -> dict[str, pa.Table]:
-        """Read every output of one session to a single Arrow table per output name.
+    def _read_all_outputs(self, session: str, run_id: RunId) -> dict[str, pa.Table]:
+        """Read a run's rows to a single Arrow table per output name.
 
         Fans over each output directory's worker files of ``session``.
         Truncation-tolerant: a worker killed mid-batch leaves an unterminated
@@ -724,17 +720,28 @@ class DiskStore:
         is reconciled here per ``on_schema_conflict``.
         """
         return {
-            name: self._read_one_output(name, session)
+            name: self._read_one_output(name, session, run_id)
             for name in self._output_names(session)
         }
 
-    def _read_one_output(self, output_name: str, session: str) -> pa.Table:
-        """Assemble one output's table across the worker files of ``session``."""
+    def _read_one_output(
+        self, output_name: str, session: str, run_id: RunId | None = None
+    ) -> pa.Table:
+        """Assemble one output's table across the worker files of ``session``.
+
+        With a ``run_id``, only the rows of that run are kept.
+        """
         output_dir = self.store_dir / "outputs" / output_name
         tables = []
         for path in sorted(output_dir.glob(self._session_glob(session))):
             table = self._read_stream_file(path)
             if table is not None:
+                if run_id is not None:
+                    keep = pc.and_(
+                        pc.equal(table["scenario_id"], run_id.scenario_id),
+                        pc.equal(table["replication_id"], run_id.replication_id),
+                    )
+                    table = table.filter(keep)
                 tables.append(table)
         return self._unify(output_name, tables)
 
@@ -799,4 +806,12 @@ class DiskStore:
                 UserWarning,
                 stacklevel=2,
             )
-        return pa.concat_tables(tables, promote_options="permissive")
+        try:
+            return pa.concat_tables(tables, promote_options="permissive")
+        except pa.ArrowTypeError:
+            # Types that can't be combined, such as text and numbers. One worker
+            # wrote all rows of a run, so a single run can still be read.
+            with_rows = [table for table in tables if table.num_rows]
+            if len(with_rows) != 1:
+                raise
+            return with_rows[0]
