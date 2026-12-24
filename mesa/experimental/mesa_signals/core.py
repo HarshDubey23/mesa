@@ -325,10 +325,21 @@ class ComputedState:
                     owner.observe(obs_name, ALL, self._set_dirty)
                     self.dependencies.append((obs_name, ALL))
 
-    def _set_dirty(self, signal):
-        if not self.is_dirty:
-            self.is_dirty = True
-            self.owner.notify(self.name, ObservableSignals.CHANGED, old=self.value)
+    def _set_dirty(self, signal=None) -> list[tuple[ComputedState, Any]]:
+        """Mark this state, and every state that depends on it, as dirty.
+
+        Sends no signals, so that all of them are marked before a handler runs.
+
+        Returns:
+            The states that were not dirty yet, each with its old value.
+        """
+        if self.is_dirty:
+            return []
+        self.is_dirty = True
+        dependents = self.owner._mark_computed_dirty(
+            self.name, ObservableSignals.CHANGED
+        )
+        return [(self, self.value), *dependents]
 
     def _record_access(
         self, parent: HasEmitters, name: str, current_value: Any
@@ -860,11 +871,7 @@ class HasEmitters:
             # Marking a computed property dirty only clears its cached value, so
             # it is not delayed: the batch combines the signals to subscribers.
             if self._observed_by_computed:
-                for ref in tuple(
-                    self.subscribers.get((observable, signal_type), {}).values()
-                ):
-                    if _marks_computed_dirty(handler := ref()):
-                        handler(signal)
+                self._notify_marked(self._mark_computed_dirty(observable, signal_type))
             return
 
         # because we are using a list of subscribers
@@ -881,18 +888,56 @@ class HasEmitters:
 
         self._mesa_notify(signal)
 
+    def _mark_computed_dirty(
+        self, observable: str, signal_type: str | SignalType
+    ) -> list[tuple[ComputedState, Any]]:
+        """Mark the computed properties that depend on a signal as dirty.
+
+        Returns:
+            The states that were not dirty yet, each with its old value.
+        """
+        marked = []
+        for ref in self.subscribers.get((observable, signal_type), {}).values():
+            if _marks_computed_dirty(handler := ref()):
+                marked.extend(handler())
+        return marked
+
+    @staticmethod
+    def _notify_marked(marked: list[tuple[ComputedState, Any]]) -> None:
+        """Send the CHANGED signals of computed properties that were marked dirty."""
+        for state, old in marked:
+            owner = state.owner
+            if owner._suppress:
+                continue
+            signal = Message(
+                name=state.name,
+                owner=owner,
+                signal_type=ObservableSignals.CHANGED,
+                additional_kwargs={"old": old},
+            )
+            if owner._batch_context is not None:
+                owner._batch_context.capture(signal)
+            elif owner._has_subscribers(state.name, ObservableSignals.CHANGED):
+                # What depends on this state is in the list too
+                owner._mesa_notify(signal, skip_computed=True)
+
     def _mesa_notify(self, signal: Message, *, skip_computed: bool = False):
         """Send out the signal.
 
         Args:
         signal: the signal
-        skip_computed: don't send it to the computed properties that depend on
-            it, which a batch has marked dirty already
+        skip_computed: don't mark the computed properties that depend on it as
+            dirty, because that was done already
 
         Notes:
         signal must contain name and type attributes because this is how observers are stored.
 
         """
+        # Before any observer runs, so that none of them reads an outdated value
+        marked = None
+        if self._observed_by_computed and not skip_computed:
+            marked = self._mark_computed_dirty(signal.name, signal.signal_type)
+
         # we put this into a helper method, so we can emit signals with other fields
         # than the default ones in notify.
         if _EVALUATIONS:
@@ -901,18 +946,20 @@ class HasEmitters:
             computed, reads, _ = _EVALUATIONS[-1]
             _EVALUATIONS.append((computed, reads, False))
             try:
-                self._call_observers(signal, skip_computed=skip_computed)
+                self._call_observers(signal)
             finally:
                 _EVALUATIONS.pop()
         else:
-            self._call_observers(signal, skip_computed=skip_computed)
+            self._call_observers(signal)
 
-    def _call_observers(self, signal: Message, *, skip_computed: bool = False):
-        """Call the observers of a signal.
+        if marked:
+            self._notify_marked(marked)
+
+    def _call_observers(self, signal: Message):
+        """Call the observers of a signal, except computed properties.
 
         Args:
             signal: the signal
-            skip_computed: don't call the computed properties that depend on it
         """
         observable = signal.name
         signal_type = signal.signal_type
@@ -936,7 +983,9 @@ class HasEmitters:
             has_dead = False
             for observer in observers:
                 if (active_observer := observer()) is not None:
-                    if skip_computed and _marks_computed_dirty(active_observer):
+                    if self._observed_by_computed and _marks_computed_dirty(
+                        active_observer
+                    ):
                         continue
                     active_observer(signal)
                 else:

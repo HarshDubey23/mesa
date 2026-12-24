@@ -2861,3 +2861,79 @@ def test_observe_replaces_a_dead_handler_under_the_same_key():
     emitter.value = 1
 
     assert log == [(later, 1), (listener, 1)]
+
+
+class _Taxpayer(HasEmitters):
+    """Two computed properties that depend on the same Observable."""
+
+    income = Observable()
+
+    @computed_property
+    def tax(self):
+        return self.income * 0.5
+
+    @computed_property
+    def savings(self):
+        return self.income - self.tax
+
+    def __init__(self):
+        super().__init__()
+        self.income = 100
+        self.seen = []
+
+    def on_change(self, signal):
+        self.seen.append((signal.name, self.income, self.tax, self.savings))
+
+
+@pytest.mark.parametrize("read_between", [False, True])
+@pytest.mark.parametrize("observed", ["income", "tax", "savings"])
+def test_handler_reads_the_new_value_of_computed_properties(observed, read_between):
+    """A handler never reads an outdated value, whoever read or subscribed first."""
+    person = _Taxpayer()
+    person.observe(observed, ObservableSignals.CHANGED, person.on_change)
+    expected = []
+    for income in (200, 300, 400):
+        if read_between or observed != "income":
+            assert person.savings == person.income * 0.5
+        person.income = income
+        expected.append((observed, income, income * 0.5, income * 0.5))
+
+    assert person.seen == expected
+
+
+def test_computed_property_sends_one_signal_with_the_old_value():
+    """Also when a handler that ran earlier has read the new value already."""
+    person = _Taxpayer()
+    assert person.savings == 50
+    signals = []
+
+    def on_computed(signal):
+        signals.append((signal.name, signal.additional_kwargs["old"]))
+
+    person.observe("income", ObservableSignals.CHANGED, person.on_change)
+    for name in ("tax", "savings"):
+        person.observe(name, ObservableSignals.CHANGED, on_computed)
+    person.income = 200
+
+    assert person.seen == [("income", 200, 100, 100)]
+    assert sorted(signals) == [("savings", 50), ("tax", 50)]
+
+
+def test_suppressed_object_sends_no_signal_for_its_computed_property():
+    """Its computed property is still recalculated when another object changes."""
+    person = _Taxpayer()
+
+    class Office(HasEmitters):
+        @computed_property
+        def revenue(self):
+            return person.tax
+
+    office = Office()
+    handler = Mock()
+    office.observe("revenue", ObservableSignals.CHANGED, handler)
+    assert office.revenue == 50
+    with office.suppress():
+        person.income = 200
+
+    handler.assert_not_called()
+    assert office.revenue == 100
