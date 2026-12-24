@@ -22,7 +22,7 @@ from mesa.discrete_space import (
     VoronoiCell,
     VoronoiGrid,
 )
-from mesa.exceptions import CellMissingException, SpaceException
+from mesa.exceptions import CellMissingException
 
 NODES = ["a", 7, ("b", 1), 0]
 
@@ -187,26 +187,50 @@ def _new_cell(space):
 
 
 @pytest.mark.parametrize("kind", CHANGING)
-def test_no_changes_while_there_are_layers(kind):
-    """Adding or removing a cell raises, and changes nothing."""
+def test_layers_follow_the_cells(kind):
+    """A layer has the values of the cells that are in the space."""
     space = SPACES[kind]()
-    space.create_property_layer("sugar")
-    cells = list(space)
-    graph_nodes = list(space.G) if isinstance(space, Network) else None
+    space.create_property_layer("heat", default_value=20.0)
+    space.create_property_layer("sick", default_value=0, dtype=int)
+    for i, cell in enumerate(space):
+        cell.heat, cell.sick = 30.0 + i, i
+    n = len(space.all_cells)
 
-    with pytest.raises(SpaceException, match="4319"):
-        space.add_cell(_new_cell(space))
-    with pytest.raises(SpaceException, match="4319"):
-        space.remove_cell(cells[1])
+    removed = space[1]
+    space.remove_cell(removed)
+    assert not hasattr(removed, "heat")
+    for new_space in [*_copies(space), space]:
+        # Writing to the whole layer doesn't bring the gap back
+        new_space.heat += 1
+        new_space.sick[:] = 2
+        cells = list(new_space)
+        assert new_space.heat.count() == new_space.sick.count() == n - 1
+        assert new_space.heat.mean() == np.mean([cell.heat for cell in cells])
+        assert new_space.sick.sum() == 2 * (n - 1)
+        assert np.isnan(np.ma.getdata(new_space.heat)[1])
 
-    assert list(space) == cells
-    if graph_nodes is not None:
-        assert list(space.G) == graph_nodes
-        assert list(space.by_node_id) == graph_nodes
+    # A new cell fills the gap, with the default value
+    cell = _new_cell(space)
+    space.add_cell(cell)
+    assert cell.coordinate == 1
+    assert (cell.heat, cell.sick) == (20.0, 0)
+    assert type(space.heat) is np.ndarray
 
-    space.remove_property_layer("sugar")
+
+@pytest.mark.parametrize("kind", CHANGING)
+def test_layer_grows_without_a_gap(kind):
+    """Without a gap the array grows. Writing to the old array raises."""
+    space = SPACES[kind]()
+    saved = space.create_property_layer("heat", default_value=20.0)
+    n = len(space.all_cells)
+
     space.add_cell(_new_cell(space))
-    assert len(space.all_cells) == len(cells) + 1
+    assert space.heat.shape == (n + 1,)
+    space[n].heat = 5
+    space[0].heat = 7
+    assert (space.heat[n], space.heat[0]) == (5, 7)
+    with pytest.raises(ValueError, match="read-only"):
+        saved += 1
 
 
 @pytest.mark.parametrize("kind", CHANGING)
@@ -228,23 +252,17 @@ def test_added_cell_belongs_to_the_space(kind):
 
 
 @pytest.mark.parametrize("kind", CHANGING)
-def test_coordinates_are_not_reused(kind):
-    """The coordinate of a removed cell isn't given to another cell."""
+def test_coordinate_of_a_removed_cell_is_reused(kind):
+    """The array keeps its size while cells come and go."""
     space = SPACES[kind]()
+    space.create_property_layer("heat")
     n = len(space.all_cells)
-    removed = space[1]
-    space.remove_cell(removed)
-    with pytest.raises(CellMissingException):
-        space[1]
-    with pytest.raises(SpaceException, match="4319"):
-        space.create_property_layer("sugar")
-
-    cell = _new_cell(space)
-    space.add_cell(cell)
-    assert cell.coordinate == n
-    # the removed cell can come back, as a new one
-    space.add_cell(removed)
-    assert space[n + 1] is removed
+    for _ in range(50):
+        space.remove_cell(space[1])
+        with pytest.raises(CellMissingException):
+            space[1]
+        space.add_cell(_new_cell(space))
+    assert space.heat.shape == (n,)
 
 
 @pytest.mark.parametrize("kind", CHANGING)

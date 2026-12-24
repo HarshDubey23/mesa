@@ -243,7 +243,6 @@ class Network(DiscreteSpace[NetworkCell]):
             TypeError: If the cell is of another class, or belongs to another space.
             ValueError: If the cell, or another cell with its node id, is already in
                 the network.
-            SpaceException: If the network has property layers.
         """
         super().add_cell(cell)
         self._cells_by_node_id[cell.node_id] = cell
@@ -267,7 +266,6 @@ class Network(DiscreteSpace[NetworkCell]):
         Raises:
             CellMissingException: If the cell does not belong to this network.
             CellNotEmptyException: If the cell contains one or more agents.
-            SpaceException: If the network has property layers.
         """
         self._validate_cell_removal(cell)
         if self.G.is_directed():

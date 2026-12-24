@@ -95,7 +95,7 @@ high_ground = grid.property_layers["elevation"] > 50
 grid[3, 4].elevation = 60  # the same as grid.elevation[3, 4] = 60
 ```
 
-A `Network` or `VoronoiGrid` can't add or remove cells while it has property layers.
+When a cell is removed from a `Network` or `VoronoiGrid`, its layers become NumPy masked arrays, until a new cell takes the place.
 
 #### Continuous Space
 For models requiring continuous movement:

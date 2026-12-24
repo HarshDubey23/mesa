@@ -105,11 +105,12 @@ class PropertyLayersMixin:
 
         Raises:
             ValueError: If the name is already in use.
-            SpaceException: If cells were removed from the space.
         """
         array = np.full(self._layer_shape, default_value, dtype=dtype)
         self._attach_property_layer(name, array, read_only=read_only)
-        return array
+        self._layer_defaults[name] = default_value
+        self._mask_layer(name)
+        return self.property_layers[name]
 
     def add_property_layer(
         self, name: str, array: np.ndarray, read_only: bool = False
@@ -134,7 +135,6 @@ class PropertyLayersMixin:
         Raises:
             ValueError: If the name is already in use, or if the array has another
                 shape.
-            SpaceException: If cells were removed from the space.
         """
         shape = self._layer_shape
         if array.shape != shape:
@@ -143,6 +143,7 @@ class PropertyLayersMixin:
                 f"property layers of this {type(self).__name__}."
             )
         self._attach_property_layer(name, array, read_only=read_only)
+        self._mask_layer(name)
 
     def remove_property_layer(self, name: str) -> None:
         """Remove a property_layer and its space and cell attributes.
@@ -164,6 +165,7 @@ class PropertyLayersMixin:
         delattr(self.cell_klass, name)
         self.cell_klass.property_layers.discard(name)
         self._read_only_layers.discard(name)
+        self._layer_defaults.pop(name, None)
 
     def get_neighborhood_mask(
         self, coordinate: Any, include_center: bool = True, radius: int = 1
@@ -206,9 +208,39 @@ class PropertyLayersMixin:
             self._read_only_layers.add(name)
         self._set_layer_accessor(name)
 
+    def _mask_layer(self, name: str) -> None:
+        """Make a layer a masked array while there are coordinates without a cell."""
+        layer = np.ma.getdata(self.property_layers[name])
+        if self._free_coordinates:
+            gaps = np.zeros(layer.shape, dtype=bool)
+            gaps[self._free_coordinates] = True
+            if np.issubdtype(layer.dtype, np.inexact):
+                # Functions that ignore the mask then don't look right
+                layer[gaps] = np.nan
+            # A hard mask, so writing to the whole layer doesn't fill the gaps
+            layer = np.ma.MaskedArray(layer, mask=gaps, copy=False, hard_mask=True)
+        self.property_layers[name] = layer
+        setattr(self, name, layer)
+
+    def _update_layers(self, coordinate: int, added: bool) -> None:
+        """Update the layers after a cell got or lost this coordinate."""
+        for name, layer in list(self.property_layers.items()):
+            data = np.ma.getdata(layer)
+            if coordinate >= len(data):
+                self.property_layers[name] = np.concatenate(
+                    [data, np.zeros(1, data.dtype)]
+                )
+                # Writing to an array that was saved earlier would be lost
+                data.flags.writeable = False
+                data = self.property_layers[name]
+                self._set_layer_accessor(name)
+            if added:
+                data[coordinate] = self._layer_defaults.get(name, 0)
+            self._mask_layer(name)
+
     def _set_layer_accessor(self, name: str) -> None:
         """Let the cells of this space read, and unless read-only write, a layer."""
-        array = self.property_layers[name]
+        array = np.ma.getdata(self.property_layers[name])
 
         def getter(cell):
             return array[cell.coordinate]

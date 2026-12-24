@@ -107,8 +107,10 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         self.cell_klass = self._create_cell_class(cell_klass)
         self.property_layers: dict[str, np.ndarray] = {}
         self._read_only_layers: set[str] = set()
-        # Coordinates given out so far, also to cells that were removed later
+        self._layer_defaults: dict[str, Any] = {}
+        # The number of coordinates, and those that no cell has at the moment
         self._n_coordinates = 0
+        self._free_coordinates: list[int] = []
 
         self._empties: dict[tuple[int, ...], None] = {}
 
@@ -131,32 +133,22 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
     @property
     def _layer_shape(self) -> tuple[int, ...]:
         """One value per cell, for a space whose coordinates are 0 to n - 1."""
-        if len(self._cells) != self._n_coordinates:
-            raise SpaceException(
-                "A space can't have property layers after cells were removed from "
-                "it. See https://github.com/mesa/mesa/issues/4319."
-            )
         return (self._n_coordinates,)
 
     def _register_cell(self, cell: T) -> None:
-        """Give a cell the next coordinate and make it part of this space.
+        """Give a cell a coordinate and make it part of this space.
 
-        A coordinate belongs to one cell. It isn't given out again after the cell
-        is removed.
+        A cell keeps its coordinate while it is in the space. The coordinate of a
+        removed cell goes to the next cell that is added.
         """
-        cell.coordinate = self._n_coordinates
-        self._n_coordinates += 1
+        if self._free_coordinates:
+            cell.coordinate = self._free_coordinates.pop()
+        else:
+            cell.coordinate = self._n_coordinates
+            self._n_coordinates += 1
         self._cells[cell.coordinate] = cell
         self.__dict__.pop("all_cells", None)
-
-    def _check_no_layers(self) -> None:
-        """Raise if adding or removing a cell would need a layer of another size."""
-        if self.property_layers:
-            raise SpaceException(
-                "Cells can't be added or removed while the space has property "
-                f"layers, and it has {sorted(self.property_layers)}. See "
-                "https://github.com/mesa/mesa/issues/4319."
-            )
+        self._update_layers(cell.coordinate, added=True)
 
     def _cell_of(self, agent) -> T | None:
         """Return a cell of this space that the agent is in, or None.
@@ -195,10 +187,8 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
             TypeError: If the cell is of another class, or belongs to another space.
             ValueError: If the cell is already in this space, or if it was made with
                 another coordinate than the space gives it.
-            SpaceException: If the space has property layers.
         """
         self._check_new_cell(cell)
-        self._check_no_layers()
         cell.__class__ = self.cell_klass
         if cell.random is None:
             cell.random = self.random
@@ -233,7 +223,6 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         Raises:
             CellMissingException: If the cell does not belong to this space.
             CellNotEmptyException: If the cell contains one or more agents.
-            SpaceException: If the space has property layers.
 
         """
         self._validate_cell_removal(cell)
@@ -251,6 +240,8 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
     def _release_cell(self, cell: T) -> None:
         """Make a removed cell the same as one that was never in a space."""
         cell.__class__ = self.cell_klass.__bases__[0]
+        self._free_coordinates.append(cell.coordinate)
+        self._update_layers(cell.coordinate, added=False)
         cell.coordinate = None
 
     def _validate_cell_removal(self, cell: T) -> None:
@@ -259,7 +250,6 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
             raise CellMissingException(cell.coordinate)
         if not cell.is_empty:
             raise CellNotEmptyException(cell.coordinate, len(cell.agents))
-        self._check_no_layers()
 
     def add_connection(self, cell1: T, cell2: T):
         """Add a connection between the two cells.
@@ -340,8 +330,10 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         self.__dict__ = state
 
         self.cell_klass = self._create_cell_class(self.cell_klass)
-        for name in self.property_layers:
+        for name, layer in self.property_layers.items():
             self._set_layer_accessor(name)
+            if isinstance(layer, np.ma.MaskedArray):
+                layer.harden_mask()  # pickling doesn't keep the mask hard
 
         for cell in self._cells.values():
             cell.__class__ = self.cell_klass
