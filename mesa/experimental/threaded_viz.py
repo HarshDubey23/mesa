@@ -152,7 +152,7 @@ class _EntryRenderer(SpaceRenderer):
         self._agents = agents
         self._layers = layers
 
-    def _update_network_drawer(self):
+    def _update_space_drawer(self):
         """Keep the drawer, because it was made for this entry."""
 
     def draw_agents(self):
@@ -182,6 +182,7 @@ class SpaceView:
         agent_portrayal: Callable,
         property_layer_portrayal: Callable | None = None,
         *,
+        space: str | None = None,
         backend: str = "matplotlib",
         structure: dict[str, Any] | None = None,
         post_process: Callable | None = None,
@@ -194,6 +195,7 @@ class SpaceView:
                 called on the model thread.
             property_layer_portrayal: returns a PropertyLayerStyle for the name of a
                 property layer. Without it, the layers are not shown.
+            space: the name of the space to draw, as in ``SpaceRenderer``.
             backend: "matplotlib" or "altair".
             structure: the arguments for ``SpaceRenderer.setup_structure``.
             post_process: called with the Matplotlib axes, or with the Altair chart,
@@ -202,6 +204,7 @@ class SpaceView:
         """
         self.agent_portrayal = agent_portrayal
         self.property_layer_portrayal = property_layer_portrayal
+        self.space = space
         self.backend = backend
         self.structure = structure or {}
         self.post_process = post_process
@@ -210,7 +213,7 @@ class SpaceView:
     def connect(self, model):
         """Collect the agents and property layers for each entry."""
         renderer = (
-            SpaceRenderer(model, backend=self.backend)
+            SpaceRenderer(model, backend=self.backend, space=self.space)
             .setup_structure(**self.structure)
             .setup_agents(self.agent_portrayal, **self.kwargs)
             .setup_property_layer(self.property_layer_portrayal)
@@ -260,7 +263,9 @@ class SpaceView:
         renderer = _EntryRenderer(*history[-1])
         # The renderer is new for each entry, so the figure is drawn again
         SpaceRendererComponent(
-            SimpleNamespace(grid=renderer.space), renderer, dependencies=[renderer]
+            SimpleNamespace(**{self.space or "grid": renderer.space}),
+            renderer,
+            dependencies=[renderer],
         )
 
 
