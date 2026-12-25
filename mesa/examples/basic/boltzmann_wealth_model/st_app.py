@@ -39,9 +39,7 @@ if run:
             for y in range(height)
         ]
     )
-    df_gini = pd.DataFrame(
-        {"step": [0], "gini": [model.datacollector.model_vars["Gini"][0]]}
-    )
+    df_gini = pd.DataFrame({"step": [0], "gini": [model.gini]})
 
     heatmap = (
         alt.Chart(df_grid)
@@ -86,9 +84,7 @@ if run:
         df_gini = pd.concat(
             [
                 df_gini,
-                pd.DataFrame(
-                    {"step": [i], "gini": [model.datacollector.model_vars["Gini"][i]]}
-                ),
+                pd.DataFrame({"step": [i], "gini": [model.gini]}),
             ]
         )
         # st.table(df_grid)
@@ -118,4 +114,4 @@ if run:
     # fig = px.imshow(agent_counts,labels={'color':'Agent Count'})
     # st.plotly_chart(fig)
     # st.subheader('Gini value over sim ticks (Plotly)')
-    # chart = st.line_chart(model.datacollector.model_vars['Gini'])
+    # chart = st.line_chart(df_gini, x='step', y='gini')

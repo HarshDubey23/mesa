@@ -14,10 +14,10 @@ using ``mesa.experimental.locations``.
 """
 
 from mesa import Model
-from mesa.datacollection import DataCollector
 from mesa.discrete_space import OrthogonalVonNeumannGrid
 from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.experimental.data_collection import Recorder
 from mesa.experimental.scenarios import Scenario
 
 
@@ -87,16 +87,11 @@ class WolfSheep(Model):
         )
 
         # Set up data collection
-        model_reporters = {
-            "Wolves": lambda m: len(m.agents_by_type[Wolf]),
-            "Sheep": lambda m: len(m.agents_by_type[Sheep]),
-        }
+        fields = ["n_wolves", "n_sheep"]
         if self.grass:
-            model_reporters["Grass"] = lambda m: len(
-                m.agents_by_type[GrassPatch].select(lambda a: a.fully_grown)
-            )
-
-        self.datacollector = DataCollector(model_reporters)
+            fields.append("n_grass")
+        self.data_recorder = Recorder(self)
+        self.data_recorder.record(self.states.track_model("model_data", fields))
 
         # Create sheep:
         Sheep.create_agents(
@@ -133,9 +128,6 @@ class WolfSheep(Model):
                 )
                 GrassPatch(self, countdown, scenario.grass_regrowth_time, cell)
 
-        # Collect initial data
-        self.datacollector.collect(self)
-
     @property
     def n_wolves(self):
         return len(self.agents_by_type[Wolf])
@@ -156,6 +148,3 @@ class WolfSheep(Model):
         # First activate all sheep, then all wolves, both in random order
         self.agents_by_type[Sheep].shuffle_do("step")
         self.agents_by_type[Wolf].shuffle_do("step")
-
-        # Collect data
-        self.datacollector.collect(self)

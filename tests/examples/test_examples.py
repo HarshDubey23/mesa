@@ -37,6 +37,11 @@ from mesa.examples.basic.schelling.model import SchellingScenario
 from mesa.examples.experimental.tram_model.model import TramScenario
 
 
+def recorded(model, name="model_data"):
+    """Return what the model's recorder has stored for a dataset."""
+    return model.data_recorder.datasets[name].to_pandas()
+
+
 def test_boltzmann_model():  # noqa: D103
     from mesa.examples.basic.boltzmann_wealth_model import app  # noqa: PLC0415
 
@@ -194,9 +199,7 @@ def test_virus_on_network_reproducibility():
 
     first.run_for(10)
     second.run_for(10)
-    assert first.datacollector.get_model_vars_dataframe().equals(
-        second.datacollector.get_model_vars_dataframe()
-    )
+    assert recorded(first).equals(recorded(second))
 
 
 def test_virus_on_network_spreads_from_start_of_tick():
@@ -425,11 +428,10 @@ def test_wolf_sheep_grass_disabled():
     model = WolfSheep(scenario=WolfSheepScenario(grass=False, rng=42))
     for _ in range(10):
         model.step()
-    df = model.datacollector.get_model_vars_dataframe()
+    model.stop()
+    df = recorded(model)
     assert df.shape[0] == 11
-    assert "Grass" not in df.columns
-    assert "Wolves" in df.columns
-    assert "Sheep" in df.columns
+    assert list(df.columns) == ["time", "n_wolves", "n_sheep"]
 
 
 def test_alliance_formation_model():  # noqa: D103
@@ -478,7 +480,7 @@ def test_tram_model_reaches_every_stop_across_parameters():
         assert model.tram.position == pytest.approx(model.route[-1])
         assert model.tram.speed == pytest.approx(0.0)
 
-        peak = model.datacollector.get_model_vars_dataframe()["Speed"].max()
+        peak = recorded(model, "tram_data")["speed"].max()
         assert peak <= cruise_speed + 1e-9
 
 
@@ -534,20 +536,17 @@ def test_tram_model():  # noqa: D103
     assert model.tram.position == pytest.approx(model.route[-1])
     assert model.tram.speed == pytest.approx(0.0)
 
-    df = model.datacollector.get_model_vars_dataframe()
-    assert list(df.columns) == ["Position", "Speed", "Acceleration"]
-    assert df["Speed"].max() <= scenario.cruise_speed + 1e-9
-
-    recorded = model.recorder.datasets["tram_data"].to_pandas()
-    assert list(recorded.columns) == [
+    df = recorded(model, "tram_data")
+    assert list(df.columns) == [
         "time",
         "unique_id",
         "position",
         "speed",
         "acceleration",
     ]
-    assert (recorded["unique_id"] == model.tram.unique_id).all()
-    assert recorded["position"].iloc[-1] == pytest.approx(model.route[-1])
+    assert (df["unique_id"] == model.tram.unique_id).all()
+    assert df["position"].iloc[-1] == pytest.approx(model.route[-1])
+    assert df["speed"].max() <= scenario.cruise_speed + 1e-9
 
     model.remove_all_agents()
 
@@ -561,7 +560,7 @@ def test_epstein_defaults_show_outbursts():
     model = EpsteinCivilViolence(scenario=EpsteinScenario(rng=42))
     model.run_for(60)
 
-    active = model.datacollector.get_model_vars_dataframe()["active"][20:]
+    active = recorded(model)["ACTIVE"][20:]
     assert active.max() > 40
     assert active.min() < 10
 
@@ -579,7 +578,7 @@ def test_epstein_max_iterations(max_iters):
 
     assert model.time == max_iters
     assert model.stopped
-    assert len(model.datacollector.get_model_vars_dataframe()) == max_iters + 1
+    assert len(recorded(model)) == max_iters + 1
 
 
 def test_epstein_movement_off_keeps_agents_in_place():
@@ -736,8 +735,8 @@ def test_sugarscape_trade_until_equilibrium(resources_a, resources_b, expected_t
             b.calculate_MRS(b.sugar, b.spice)
         )
 
-    assert len(a.prices) == expected_trades
-    assert a.trade_partners == [b.unique_id] * expected_trades
+    trades = [(row["trader"], row["partner"]) for row in model.trades.data]
+    assert trades == [(a.unique_id, b.unique_id)] * expected_trades
     assert a.sugar + b.sugar == total_sugar
     assert a.spice + b.spice == total_spice
 
@@ -923,5 +922,4 @@ def test_sugarscape_price_is_nan_without_trades():
     """With trading off there are no prices, so the price is NaN, not -1."""
     model = SugarscapeG1mt(scenario=SugarScapeScenario(rng=42, enable_trade=False))
     model.run_for(3)
-    prices = model.datacollector.get_model_vars_dataframe()["Price"]
-    assert prices.isna().all()
+    assert recorded(model)["price"].isna().all()

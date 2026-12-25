@@ -8,7 +8,6 @@ check whether a threshold has been crossed.
 """
 
 from mesa import Model
-from mesa.datacollection import DataCollector
 from mesa.examples.experimental.tram_model.agents import Tram
 from mesa.experimental.data_collection import Recorder
 from mesa.experimental.scenarios import Scenario
@@ -64,22 +63,11 @@ class TransitSystem(Model):
             dwell_time=scenario.dwell_time,
         )
 
-        self.recorder = Recorder(self)
+        self.data_recorder = Recorder(self)
         tram_state = self.states.track_agents(
             self.agents, "tram_data", ["position", "speed", "acceleration"]
         )
-        self.tram_data = self.recorder.record(tram_state)
-
-        # The DataCollector is kept alongside only to feed the plots in
-        # app.py, since make_plot_component reads model.datacollector.
-        self.datacollector = DataCollector(
-            model_reporters={
-                "Position": lambda m: m.tram.position,
-                "Speed": lambda m: m.tram.speed,
-                "Acceleration": lambda m: m.tram.acceleration,
-            }
-        )
-        self.datacollector.collect(self)
+        self.tram_data = self.data_recorder.record(tram_state)
 
         # The tram is idle until it is told to leave the first station. Scheduling
         # the departure rather than calling it directly keeps every state change
@@ -95,16 +83,6 @@ class TransitSystem(Model):
     def position(self) -> float:
         """The position of the tram along the route, m."""
         return self.tram.position
-
-    def step(self) -> None:
-        """Sample the tram's continuous states once per time unit.
-
-        The tram itself needs no per-step logic: its speed and position are
-        extrapolated analytically and its transitions fire from the event
-        queue. This step exists purely to feed the DataCollector behind the
-        plots; the recorder collects without it.
-        """
-        self.datacollector.collect(self)
 
 
 if __name__ == "__main__":

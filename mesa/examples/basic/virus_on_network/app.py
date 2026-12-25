@@ -22,7 +22,7 @@ class ResistantSusceptibleRatio:
     window = 1
 
     def connect(self, model):
-        return lambda: (model.resistant_susceptible_ratio(), model.infected)
+        return lambda: (model.resistant_susceptible_ratio, model.infected)
 
     def draw(self, history):
         ratio, infected = history[-1]

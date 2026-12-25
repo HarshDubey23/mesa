@@ -4,6 +4,7 @@ from typing import Literal
 import mesa
 from mesa.discrete_space import OrthogonalMooreGrid
 from mesa.examples.advanced.pd_grid.agents import PDAgent
+from mesa.experimental.data_collection import Recorder
 from mesa.experimental.scenarios import Scenario
 
 
@@ -67,15 +68,10 @@ class PdGrid(mesa.Model):
         for agent in self.agents:
             agent.score = agent.increment_score()
 
-        self.datacollector = mesa.DataCollector(
-            {
-                "Cooperating_Agents": lambda m: len(
-                    [a for a in m.agents if a.move == "C"]
-                )
-            }
+        self.data_recorder = Recorder(self)
+        self.data_recorder.record(
+            self.states.track_model("model_data", "cooperating_agents")
         )
-
-        self.datacollector.collect(self)
 
     @property
     def cooperating_agents(self):
@@ -92,6 +88,3 @@ class PdGrid(mesa.Model):
                 self.agents.do("step").do("advance")
             case _:
                 raise ValueError(f"Unknown activation order: {self.activation_order}")
-
-        # Collect data
-        self.datacollector.collect(self)

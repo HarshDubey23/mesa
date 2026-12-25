@@ -94,6 +94,10 @@ def digest(model):
         hasher.update(datacollector.get_model_vars_dataframe().to_csv().encode())
         hasher.update(repr(datacollector._agent_records).encode())
         hasher.update(repr(datacollector._agenttype_records).encode())
+    recorder = getattr(model, "data_recorder", None)
+    if recorder is not None:
+        for dataset in recorder.datasets.values():
+            hasher.update(dataset.to_pandas().to_csv().encode())
     return hasher.hexdigest()[:12]
 
 

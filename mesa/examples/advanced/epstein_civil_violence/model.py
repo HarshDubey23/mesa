@@ -7,6 +7,7 @@ from mesa.examples.advanced.epstein_civil_violence.agents import (
     CitizenState,
     Cop,
 )
+from mesa.experimental.data_collection import Recorder
 from mesa.experimental.scenarios import Scenario
 
 
@@ -63,18 +64,6 @@ class EpsteinCivilViolence(mesa.Model):
                     f"Unknown value of grid_type: {self.scenario.grid_type}"
                 )
 
-        model_reporters = {
-            "active": CitizenState.ACTIVE.name,
-            "quiet": CitizenState.QUIET.name,
-            "arrested": CitizenState.ARRESTED.name,
-        }
-        agent_reporters = {
-            "jail_sentence": lambda a: getattr(a, "jail_sentence", None),
-            "arrest_probability": lambda a: getattr(a, "arrest_probability", None),
-        }
-        self.datacollector = mesa.DataCollector(
-            model_reporters=model_reporters, agent_reporters=agent_reporters
-        )
         if self.scenario.cop_density + self.scenario.citizen_density > 1:
             raise ValueError("Cop density + citizen density must be less than 1")
 
@@ -93,11 +82,24 @@ class EpsteinCivilViolence(mesa.Model):
                 agent.move_to(cell)
 
         self._update_counts()
-        self.datacollector.collect(self)
+
+        self.data_recorder = Recorder(self)
+        self.data_recorder.record(
+            self.states.track_model(
+                "model_data", [state.name for state in CitizenState]
+            )
+        )
+        self.data_recorder.record(
+            self.states.track_agents(
+                self.agents_by_type[Citizen],
+                "citizen_data",
+                ["jail_sentence", "arrest_probability"],
+            )
+        )
 
     def step(self):
         """
-        Advance the model by one step and collect data.
+        Advance the model by one step.
         """
         match self.scenario.activation_order:
             case "Random":
@@ -110,7 +112,6 @@ class EpsteinCivilViolence(mesa.Model):
                 )
 
         self._update_counts()
-        self.datacollector.collect(self)
 
         if self.time >= self.scenario.max_iters:
             self.stop()

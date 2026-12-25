@@ -1,7 +1,7 @@
 from mesa import Model
-from mesa.datacollection import DataCollector
 from mesa.discrete_space import OrthogonalMooreGrid
 from mesa.examples.basic.schelling.agents import SchellingAgent
+from mesa.experimental.data_collection import Recorder
 from mesa.experimental.scenarios import Scenario
 
 
@@ -50,22 +50,14 @@ class Schelling(Model):
         self.happy = 0
 
         # Set up data collection
-        self.datacollector = DataCollector(
-            model_reporters={
-                "happy": "happy",
-                "pct_happy": lambda m: (
-                    (m.happy / len(m.agents)) * 100 if len(m.agents) > 0 else 0
-                ),
-                "population": lambda m: len(m.agents),
-                "minority_pct": lambda m: (
-                    sum(1 for agent in m.agents if agent.type == 1)
-                    / len(m.agents)
-                    * 100
-                    if len(m.agents) > 0
-                    else 0
-                ),
-            },
-            agent_reporters={"agent_type": "type"},
+        self.data_recorder = Recorder(self)
+        self.data_recorder.record(
+            self.states.track_model(
+                "model_data", ["happy", "pct_happy", "population", "minority_pct"]
+            )
+        )
+        self.data_recorder.record(
+            self.states.track_agents(self.agents, "agent_data", "type")
         )
 
         # Create agents and place them on the grid
@@ -80,15 +72,25 @@ class Schelling(Model):
                     radius=scenario.radius,
                 )
 
-        # Collect initial state
         self.agents.do("assign_state")
-        self.datacollector.collect(self)
+
+    @property
+    def population(self):
+        return len(self.agents)
+
+    @property
+    def pct_happy(self):
+        return self.happy / self.population * 100 if self.population else 0.0
+
+    @property
+    def minority_pct(self):
+        minority = sum(1 for agent in self.agents if agent.type == 1)
+        return minority / self.population * 100 if self.population else 0.0
 
     def step(self):
         """Run one step of the model."""
         self.happy = 0  # Reset counter of happy agents
         self.agents.shuffle_do("step")  # Activate all agents in random order
         self.agents.do("assign_state")
-        self.datacollector.collect(self)  # Collect data
         if self.happy == len(self.agents):  # everyone is happy, the model is done
             self.stop()
