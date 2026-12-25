@@ -36,6 +36,8 @@ from .baserecorder import BaseRecorder, _concat_snapshots
 from .snapshot import TIME_FIELD, Snapshot
 
 if TYPE_CHECKING:
+    from typing import Self
+
     from mesa.model import Model
 
 IfExists = Literal["replace", "fail"]
@@ -591,13 +593,35 @@ class SQLRecorder(BaseRecorder):
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         # Finalize the connection independently of object-cycle collection;
         # newer Python versions report delayed SQLite cleanup as a warning.
-        weakref.finalize(self, sqlite3.Connection.close, self.conn)
+        self._finalizer = weakref.finalize(self, sqlite3.Connection.close, self.conn)
         self.metadata: dict[str, dict] = {}
         self._id = uuid.uuid4().hex
         super().__init__(model)
 
+    def close(self) -> None:
+        """Stop recording and close the database.
+
+        The model can keep running, but nothing is recorded anymore. Call
+        ``model.stop()`` first if you need the row at the end of the run, and
+        close the recorder after the run has returned rather than from a step
+        or signal handler. A database in memory is lost when it is closed.
+        Closing again does nothing.
+        """
+        self._unsubscribe_from_model()
+        self._finalizer()
+
+    def __enter__(self) -> Self:
+        """Enter the runtime context for the recorder."""
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        """Close the SQLite connection when exiting the runtime context."""
+        self.close()
+
     def _initialize_dataset_storage(self, dataset_name: str, state: Any) -> None:
         """Initialize SQL table metadata."""
+        if not self._finalizer.alive:
+            raise RuntimeError("can't record with a recorder that has been closed")
         if self.if_exists == "fail":
             exists = self.conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
