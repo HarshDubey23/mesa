@@ -500,6 +500,7 @@ def test_matplotlib_numeric_agent_colors_share_normalization(
         "alpha": np.ones(len(values)),
         "edgecolors": np.array(["none"] * len(values)),
         "linewidths": np.zeros(len(values)),
+        "rotation": np.zeros(len(values)),
     }
     try:
         backend.draw_agents(data, **scatter_kwargs)
@@ -580,6 +581,7 @@ def test_matplotlib_backend_image_markers_respect_alpha(tmp_path):
         "alpha": alphas,
         "edgecolors": np.array(["black"] * 4),
         "linewidths": np.array([1] * 4),
+        "rotation": np.zeros(4),
     }
 
     mb.draw_agents(arguments)
@@ -791,6 +793,7 @@ def test_matplotlib_backend_draw_agents():
         "alpha": np.array([1.0, 1.0]),
         "edgecolors": np.array(["black", "black"]),
         "linewidths": np.array([1, 1]),
+        "rotation": np.zeros(2),
     }
     result = mb.draw_agents(arguments)
     assert result == mb.ax
@@ -849,6 +852,7 @@ def test_matplotlib_backend_forwards_scatter_kwargs_without_warning():
         "alpha": np.array([1.0]),
         "edgecolors": np.array([]),
         "linewidths": np.array([1]),
+        "rotation": np.zeros(1),
     }
 
     with warnings.catch_warnings(record=True) as recorded:
@@ -1037,6 +1041,7 @@ def test_matplotlib_backend_draw_agents_bad_marker(monkeypatch):
         "alpha": np.array([1.0]),
         "edgecolors": np.array(["black"]),
         "linewidths": np.array([1]),
+        "rotation": np.zeros(1),
     }
     with pytest.raises(ValueError):
         mb.draw_agents(arguments.copy())
@@ -1707,6 +1712,7 @@ def test_altair_backend_draw_agents():
         "shape": np.array(["circle", "square"]),
         "opacity": np.array([1.0, 1.0]),
         "strokeWidth": np.array([1, 1]),
+        "rotation": np.zeros(2),
         "color": np.array(["red", "blue"]),
         "filled": np.array([True, True]),
         "stroke": np.array(["black", "black"]),
@@ -1959,6 +1965,7 @@ def test_backends_handle_errors():
         "alpha": np.array([1.0]),
         "edgecolors": np.array(["black"]),
         "linewidths": np.array([1]),
+        "rotation": np.zeros(1),
     }
     with pytest.raises(ValueError):
         mb.draw_agents(arguments, edgecolors="blue")
@@ -2102,6 +2109,7 @@ def test_altair_tooltip_does_not_overwrite_rendering_columns(key, colors):
         "shape": np.array(["circle", "square"]),
         "opacity": np.array([0.5, 1.0]),
         "strokeWidth": np.array([1, 2]),
+        "rotation": np.zeros(2),
         "color": np.array(colors),
         "filled": np.array([True, False]),
         "stroke": np.array(["black", "green"]),
@@ -2135,6 +2143,7 @@ def test_altair_tooltip_heterogeneous_keys_and_labels():
         "shape": np.array(["circle"] * 3),
         "opacity": np.ones(3),
         "strokeWidth": np.ones(3),
+        "rotation": np.zeros(3),
         "color": np.array(["red"] * 3),
         "filled": np.ones(3, dtype=bool),
         "stroke": np.array(["black"] * 3),
@@ -2175,6 +2184,7 @@ def _tooltip_chart(tooltips, **kwargs):
             "shape": np.array(["circle"] * count),
             "opacity": np.ones(count),
             "strokeWidth": np.ones(count),
+            "rotation": np.zeros(count),
             "color": np.array(["red"] * count),
             "filled": np.ones(count, dtype=bool),
             "stroke": np.array(["black"] * count),
@@ -2319,6 +2329,7 @@ def test_altair_backend_marker_size_is_points_squared_in_pixels():
         "shape": np.array(["circle", "circle"]),
         "opacity": np.array([1.0, 1.0]),
         "strokeWidth": np.array([1, 1]),
+        "rotation": np.zeros(2),
         "color": np.array(["red", "red"]),
         "filled": np.array([True, True]),
         "stroke": np.array([None, None]),
@@ -2712,6 +2723,7 @@ def test_altair_backend_outline_colour_defaults_to_marker_colour(
         "shape": np.array(["circle"]),
         "opacity": np.array([1.0]),
         "strokeWidth": np.array([1]),
+        "rotation": np.zeros(1),
         "color": np.array(["red"]),
         "filled": np.array([filled]),
         "stroke": np.array([stroke]),
@@ -2734,6 +2746,7 @@ def test_altair_backend_number_colour_gets_no_default_outline():
         "shape": np.array(["circle", "circle"]),
         "opacity": np.array([1.0, 1.0]),
         "strokeWidth": np.array([1, 1]),
+        "rotation": np.zeros(2),
         "color": np.array([0, 1]),
         "filled": np.array([True, True]),
         "stroke": np.array([None, None]),
@@ -2756,6 +2769,7 @@ def test_altair_backend_fill_and_outline_colours_per_agent():
         "shape": np.array(["circle", "circle", "circle"]),
         "opacity": np.array([1.0, 1.0, 1.0]),
         "strokeWidth": np.array([1, 1, 1]),
+        "rotation": np.zeros(3),
         "color": np.array(["red", "blue", "green"]),
         "filled": np.array([True, True, False]),
         "stroke": np.array([None, "black", None]),
@@ -2800,6 +2814,7 @@ def test_altair_backend_linewidths_are_converted_from_points_to_pixels(
         "shape": np.array(["circle"]),
         "opacity": np.array([1.0]),
         "strokeWidth": np.array([linewidth]),
+        "rotation": np.zeros(1),
         "color": np.array(["red"]),
         "filled": np.array([True]),
         "stroke": np.array(["black"]),
@@ -2841,6 +2856,38 @@ def test_agent_portrayal_none_hides_agent(backend):
     # Hiding every agent draws the space without agents
     renderer = SpaceRenderer(model, backend=backend).setup_agents(lambda agent: None)
     renderer.render()
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_rotation_turns_markers_counterclockwise(backend):
+    """Each agent's marker is turned by its rotation, in the same direction."""
+    styles = [(">", 90), (">", -30.5), ("^", 0), ("^", None)]
+    model = Model(rng=42)
+    model.grid = OrthogonalMooreGrid((4, 1), random=model.random)
+    for (marker, rotation), cell in zip(styles, model.grid.all_cells):
+        agent = CellAgent(model)
+        agent.cell, agent.marker, agent.rotation = cell, marker, rotation
+
+    renderer = SpaceRenderer(model, backend=backend).setup_agents(
+        lambda agent: AgentPortrayalStyle(marker=agent.marker, rotation=agent.rotation)
+    )
+    renderer.draw_agents()
+
+    if backend == "altair":
+        # Vega turns a mark clockwise
+        data = renderer.agent_mesh.data
+        assert data["angle"].tolist() == [-90, 30.5, 0, 0]
+        assert renderer.agent_mesh.to_dict()["encoding"]["angle"]["scale"] is None
+        return
+
+    (collection,) = renderer.canvas.collections
+    for (marker, rotation), path in zip(styles, collection.get_paths(), strict=True):
+        expected = MarkerStyle(marker).rotated(deg=rotation or 0)
+        np.testing.assert_allclose(
+            path.vertices,
+            expected.get_transform().transform(expected.get_path().vertices),
+            atol=1e-12,
+        )
 
 
 def _numeric_agent_renderer(backend, colors=(0, 1, 2), **kwargs):

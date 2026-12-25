@@ -34,6 +34,9 @@ class AgentPortrayalStyle:
     and MarkerStyle objects. Altair warns and falls back to a circle
     for unsupported markers.
 
+    rotation turns the marker counter-clockwise, in degrees. Images are not
+    rotated.
+
     Example:
         >>> def agent_portrayal(agent):
         ...     return AgentPortrayalStyle(
@@ -64,6 +67,7 @@ class AgentPortrayalStyle:
     edgecolors: str | tuple | None = None
     linewidths: float | int | None = 1.0
     tooltip: dict | None = None
+    rotation: float | int | None = 0.0
 
     def update(self, *updates_fields: tuple[str, Any]):
         """Updates attributes from variable (field_name, new_value) tuple arguments.

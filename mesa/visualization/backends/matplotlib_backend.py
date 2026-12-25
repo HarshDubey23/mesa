@@ -22,6 +22,7 @@ from matplotlib.colors import (
 from matplotlib.figure import Figure
 from matplotlib.markers import MarkerStyle
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage
+from matplotlib.transforms import Affine2D
 from PIL import Image
 
 import mesa
@@ -210,6 +211,7 @@ class MatplotlibBackend(AbstractRenderer):
             "alpha": [],
             "edgecolors": [],
             "linewidths": [],
+            "rotation": [],
         }
         # Import here to prevent circular imports
         from mesa.visualization.components import AgentPortrayalStyle  # noqa: PLC0415
@@ -322,6 +324,7 @@ class MatplotlibBackend(AbstractRenderer):
                 if aps.linewidths is not None
                 else style_fields.get("linewidths")
             )
+            arguments["rotation"].append(aps.rotation or 0.0)
 
         return {
             key: _to_numpy_argument_array(key, value)
@@ -396,6 +399,7 @@ class MatplotlibBackend(AbstractRenderer):
         loc_x, loc_y = loc[:, 0], loc[:, 1]
         marker = arguments.pop("marker")
         zorder = arguments.pop("zorder")
+        rotation = arguments.pop("rotation")
         malpha = arguments["alpha"]
         msize = arguments["s"]
 
@@ -695,8 +699,15 @@ class MatplotlibBackend(AbstractRenderer):
                     **scatter_kwargs,
                 )
                 self._drawn_artists.add(collection)
-                if (group_ids != group_ids[0]).any():
-                    collection.set_paths([paths[code] for code in group_ids])
+                if (group_ids != group_ids[0]).any() or rotation[mask].any():
+                    collection.set_paths(
+                        [
+                            paths[code].transformed(Affine2D().rotate_deg(degrees))
+                            if degrees
+                            else paths[code]
+                            for code, degrees in zip(group_ids, rotation[mask])
+                        ]
+                    )
                 if numeric_color_norm is not None:
                     collection.set_cmap(numeric_color_map)
                     collection.set_norm(numeric_color_norm)

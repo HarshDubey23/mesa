@@ -53,9 +53,18 @@ _PLUS_FILLED_PATH = "M-0.333,1 L0.333,1 L0.333,0.333 L1,0.333 L1,-0.333 L0.333,-
 _X_FILLED_PATH = "M-0.5,1 L0,0.5 L0.5,1 L1,0.5 L0.5,0 L1,-0.5 L0.5,-1 L0,-0.5 L-0.5,-1 L-1,-0.5 L-0.5,0 L-1,0.5Z"
 _OCTAGON_PATH = "M-0.383,-0.924 L-0.924,-0.383 L-0.924,0.383 L-0.383,0.924 L0.383,0.924 L0.924,0.383 L0.924,-0.383 L0.383,-0.924Z"
 _POINT_PATH = "M0.5,0 A0.5,0.5 0 1,1 -0.5,0 A0.5,0.5 0 1,1 0.5,0Z"
+# Vega's own triangles are equilateral, so a rotated one has no visible front.
+_TRIANGLE_UP_PATH = "M0,-1 L1,1 L-1,1Z"
+_TRIANGLE_DOWN_PATH = "M0,1 L1,-1 L-1,-1Z"
+_TRIANGLE_LEFT_PATH = "M-1,0 L1,1 L1,-1Z"
+_TRIANGLE_RIGHT_PATH = "M1,0 L-1,1 L-1,-1Z"
 
 # Readable shape names (shown in the legend) mapped to their SVG paths.
 _SHAPE_PATHS = {
+    "triangle-up": _TRIANGLE_UP_PATH,
+    "triangle-down": _TRIANGLE_DOWN_PATH,
+    "triangle-left": _TRIANGLE_LEFT_PATH,
+    "triangle-right": _TRIANGLE_RIGHT_PATH,
     "x": _X_PATH,
     "plus": _PLUS_PATH,
     "tri down": _TRI_DOWN_PATH,
@@ -160,6 +169,7 @@ class AltairBackend(AbstractRenderer):
             "strokeWidth": [],
             "filled": [],
             "tooltip": [],
+            "rotation": [],
         }
 
         # Import here to avoid circular import issues
@@ -306,6 +316,7 @@ class AltairBackend(AbstractRenderer):
                 if aps.linewidths is not None
                 else style_fields.get("linewidths")
             )
+            arguments["rotation"].append(aps.rotation or 0.0)
 
             # FIXME: Make filled user-controllable
             filled_value = True
@@ -384,6 +395,8 @@ class AltairBackend(AbstractRenderer):
             "is_filled": arguments["filled"],
             "original_stroke": arguments["stroke"],
             "order": arguments["order"],
+            # Vega turns a mark clockwise, Matplotlib counter-clockwise
+            "angle": -arguments["rotation"],
         }
         df = pd.DataFrame(df_data)
 
@@ -622,6 +635,7 @@ class AltairBackend(AbstractRenderer):
                     ),
                 ),
                 tooltip=tooltip_list,
+                angle=alt.Angle("angle:Q", scale=None),
                 # A higher zorder is painted on top, as in Matplotlib
                 order=alt.Order("order:Q"),
             )
