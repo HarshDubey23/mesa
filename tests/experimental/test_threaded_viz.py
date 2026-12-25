@@ -742,6 +742,17 @@ def test_the_console_after_an_error_and_after_a_reset(make_page):
     wait_until(lambda: hasattr(page.models[1], "seen"))
 
 
+def test_the_console_changes_a_model_that_has_stopped(make_page):
+    """The page shows it, also when no step comes after it."""
+    page = make_page(lambda: Walkers(stop_at=1), components=[Sum(), CommandConsole])
+    page.click("▶")
+    page.wait_for_time(1)
+    wait_until(lambda: page.button("▶"))
+    page.run_in_console("model.agents.do('remove')")
+    wait_until(lambda: "Sum: 0" in page.texts())
+    assert page.time == 1
+
+
 def test_a_second_page_and_a_title(make_page):
     """A component on another page is drawn once that page is open."""
     first, second = Sum(), Sum()

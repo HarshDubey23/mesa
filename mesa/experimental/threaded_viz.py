@@ -392,7 +392,9 @@ class ModelRun:
             with self._changed:
                 self._ended = True
                 self._changed.notify_all()
-        self._wait(lambda: False, model)  # the console still works after the run
+        # The console still works after the run. After an error, a component may fail
+        # to read the model.
+        self._wait(lambda: False, model, None if self.error else get_parts)
 
     def _put(self, time: float, parts: list[Any]) -> None:
         with self._changed:
