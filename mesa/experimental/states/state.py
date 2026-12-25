@@ -34,7 +34,7 @@ class ContinuousState:
     @property
     def value(self) -> float:
         """The value at the current model time."""
-        return self._value + self._rate * (self.model.time - self._since)
+        return self.compute_value(self.model.time)
 
     @value.setter
     def value(self, value: float) -> None:
@@ -48,6 +48,21 @@ class ContinuousState:
     @rate.setter
     def rate(self, rate: float) -> None:
         self._change(self.value, rate)
+
+    def compute_value(self, time: float) -> float:
+        """Return the value at a time since the last change, if nothing else changes."""
+        return self._value + self._rate * (time - self._since)
+
+    def compute_delay(self, limit: float, *, rising: bool) -> float:
+        """Return how long it takes until the value next rises or falls to ``limit``.
+
+        Returns infinity if that doesn't happen without another change. A value that
+        is at the limit now, or already past it, first has to come back.
+        """
+        if self._rate == 0 or (self._rate > 0) != rising:
+            return math.inf
+        delay = (limit - self.value) / self._rate
+        return delay if delay > 0 else math.inf
 
     def when_below(self, limit: float, callback: Callable[[], None]) -> Threshold:
         """Call ``callback`` each time the value falls to ``limit`` or below it.
@@ -159,32 +174,33 @@ class Threshold:
 
     def _update(self, old: float) -> None:
         """Reschedule after a change, given the value just before it."""
+        value = self.state.value
+        self._armed |= self._is_short(old) or self._is_short(value)
+        self._schedule(passed=self._armed and not self._is_short(value))
+
+    def _schedule(self, *, passed: bool) -> None:
+        """Schedule the next call, which is now if a change ``passed`` the limit."""
         self._unschedule()
         state = self.state
-        value, rate = state.value, state.rate
-        self._armed |= self._is_short(old) or self._is_short(value)
         # On a stopped model time doesn't advance anymore, so nothing is reached
-        if not self._armed or state.model.stopped:
+        if state.model.stopped:
             return
-        if not self._is_short(value):
-            delay = 0.0
-        elif rate != 0 and (rate > 0) == self.rising:
-            delay = (self._limit - value) / rate
-        else:
-            return
+        delay = 0.0 if passed else state.compute_delay(self._limit, rising=self.rising)
         if math.isfinite(state.model.time + delay):
             self._event = state.model.schedule_event(
-                _fire, after=delay, function_args=[self]
+                _fire, after=delay, function_args=[self, passed]
             )
 
 
-def _fire(threshold: Threshold) -> None:
+def _fire(threshold: Threshold, passed: bool) -> None:
     """Event function that holds the threshold, but not the agent behind its callback."""
     threshold._event = None
     threshold._armed = False
     state = threshold.state
-    if threshold._is_short(state._value):
+    if not passed:
         # It got here by its rate. Put it exactly on the limit, as rounding of the
         # event time can leave it just short, where it would reach the limit again.
-        state._value, state._since = threshold.limit, state.model.time
+        state._set(threshold.limit, state.rate)
+    # A value that can turn around may reach the limit again without another change
+    threshold._schedule(passed=False)
     threshold._callback.execute()

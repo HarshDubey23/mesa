@@ -66,6 +66,39 @@ def test_fires_once_per_crossing(model):
     assert sheep.fired == [(80, 20), (103, 20)]
 
 
+def test_compute_value(model):
+    """The value at another time follows from the last change."""
+    energy = ContinuousState(model, 10, rate=-2)
+    model.run_for(1)
+    assert [energy.compute_value(time) for time in (0, 1.5, 4)] == [10, 7, 2]
+    energy.rate = 1
+    assert (energy.compute_value(3), energy.value) == (10, 8)
+
+
+class Tide(ContinuousState):
+    """A value that doesn't follow a straight line, and turns around by itself."""
+
+    def compute_value(self, time):
+        """Return the height of the water at a time."""
+        return math.cos(math.pi * time)
+
+    def compute_delay(self, limit, *, rising):
+        """Return how long it takes until the water next rises or falls to 0."""
+        return ((1.5 if rising else 0.5) - self.model.time) % 2 or 2
+
+
+def test_value_that_turns_around(model):
+    """The limit is reached again and again, without a change in between."""
+    sheep = Sheep(model)
+    tide = Tide(model, 1)
+    tide.when_below(0, sheep.on_hungry)
+    tide.when_above(0, sheep.on_hungry)
+    model.run_for(5)
+    tide.rate = 1  # doesn't call on_hungry again, as the limit was already reached
+    model.run_for(0.25)
+    assert [time for time, _ in sheep.fired] == [0.5, 1.5, 2.5, 3.5, 4.5]
+
+
 def test_when_above(model):
     """A rising threshold ignores a falling value."""
     sheep = Sheep(model, limit=-math.inf)
