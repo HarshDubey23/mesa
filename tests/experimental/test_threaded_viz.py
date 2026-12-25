@@ -24,6 +24,7 @@ from mesa.experimental.threaded_viz import (
     ModelRun,
     SpaceView,
     ThreadedViz,
+    _EntryRenderer,
 )
 from mesa.time import Schedule
 from mesa.visualization import CommandConsole, SpaceRenderer, solara_viz
@@ -227,6 +228,9 @@ def test_the_space_view_copies_a_network_only_when_it_changes():
         seen.append(structure)
     assert [s.graph.number_of_edges() for s in seen] == [4, 5, 4, 3]
     assert [len(s.pos) for s in seen] == [5, 5, 5, 4]
+    renderer = _EntryRenderer(first, *take()[1:])
+    renderer.draw_structure()
+    assert renderer.space_drawer is first  # and not a new one of the model's network
 
 
 def test_space_view_preserves_voronoi_geometry_after_cell_removal(start):
@@ -288,6 +292,26 @@ def test_space_view_preserves_voronoi_geometry_after_cell_removal(start):
         assert len(ax.collections[0].get_segments()) == expected_edges
         chart = structure.draw_altair()
         assert len(chart.data) == expected_edges * 2
+
+
+def test_the_space_view_draws_the_space_with_that_name():
+    """A model can have several spaces, and each can have its own view."""
+    model = Model(rng=1)
+    model.city = OrthogonalMooreGrid((5, 5), random=model.random)
+    model.village = OrthogonalMooreGrid((2, 3), random=model.random)
+    CellAgent(model).cell = model.city[4, 0]
+    CellAgent(model).cell = model.village[1, 2]
+    for name, place in (("city", [4, 0]), ("village", [1, 2])):
+        view = SpaceView(style, space=name)
+        entry = view.connect(model)()
+        assert entry[1]["loc"].tolist() == [place]
+
+        @solara.component
+        def Page(view=view, entry=entry):
+            view.draw([entry])
+
+        _, rc = solara.render(Page(), handle_error=False)
+        rc.close()
 
 
 def test_the_space_view_keeps_what_was_shown(start):
