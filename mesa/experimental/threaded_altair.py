@@ -31,7 +31,7 @@ class AltairLinePlot(LinePlot):
     def _spec(self) -> dict[str, Any]:
         """Return the chart, with the name of a dataset in place of the data."""
         single = len(self.attributes) == 1
-        return (
+        chart = (
             alt.Chart(alt.NamedData("rows"))
             .transform_fold(list(self.attributes), as_=["attribute", "value"])
             .mark_line()
@@ -41,14 +41,19 @@ class AltairLinePlot(LinePlot):
                 color=alt.Color(
                     "attribute:N",
                     sort=list(self.attributes),
+                    scale=alt.Scale(domain=list(self.attributes), range=self.colors)
+                    if None not in self.colors
+                    else alt.Undefined,
                     legend=None if single else alt.Legend(title=None),
                 ),
                 tooltip=["time:Q", "attribute:N", "value:Q"],
             )
             .properties(width=450, height=350)
             .interactive()
-            .to_dict()
         )
+        if self.post_process is not None:
+            chart = self.post_process(chart)
+        return chart.to_dict()
 
 
 class _Updates:

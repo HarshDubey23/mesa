@@ -150,3 +150,18 @@ def test_the_chart_has_a_line_for_each_attribute():
     assert spec["transform"][0]["fold"] == ["count", "ratio"]
     assert spec["encoding"]["color"]["sort"] == ["count", "ratio"]
     assert AltairLinePlot("count")._spec["encoding"]["y"]["title"] == "count"
+
+
+def test_the_given_colors_and_post_process():
+    """The chart has the given colors, and is changed by post_process."""
+    plot = AltairLinePlot(
+        "count",
+        "ratio",
+        colors=["red", "blue"],
+        post_process=lambda chart: chart.properties(title="after"),
+    )
+    assert plot._spec["encoding"]["color"]["scale"] == {
+        "domain": ["count", "ratio"],
+        "range": ["red", "blue"],
+    }
+    assert plot._spec["title"] == "after"

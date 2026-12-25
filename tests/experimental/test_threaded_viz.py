@@ -1,6 +1,7 @@
 """Tests for running a model on its own thread behind a queue."""
 
 import copy
+import io
 import random
 import threading
 import time
@@ -10,6 +11,7 @@ import networkx as nx
 import numpy as np
 import pytest
 import solara
+from matplotlib.figure import Figure
 
 from mesa import Model
 from mesa.discrete_space import CellAgent, Network, OrthogonalMooreGrid, VoronoiGrid
@@ -24,7 +26,8 @@ from mesa.experimental.threaded_viz import (
     ThreadedViz,
 )
 from mesa.time import Schedule
-from mesa.visualization.components import AgentPortrayalStyle
+from mesa.visualization import SpaceRenderer, solara_viz
+from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 from mesa.visualization.space_drawers import VoronoiSpaceDrawer
 
 
@@ -133,7 +136,7 @@ def test_components_show_the_same_step(start):
     run = start(lambda: Walkers(step_time=0.002), [space, plot])
     for _ in range(20):
         run.take(wait=True)
-        [[(_, agents)], rows] = run.get_history()
+        [[(_, agents, *_)], rows] = run.get_history()
         assert agents["loc"][:, 0].sum() == rows[-1]["x_sum"][0].as_py()
 
 
@@ -198,7 +201,7 @@ def test_the_space_view_draws_the_network_of_that_step(start):
     for _ in range(3):
         run.take(wait=True)
         wait_until(lambda: len(run._queue) == 4)
-        [[(structure, _)]] = run.get_history()
+        [[(structure, *_)]] = run.get_history()
         assert structure.graph.number_of_edges() == 8 + run.time
 
 
@@ -213,12 +216,12 @@ def test_the_space_view_copies_a_network_only_when_it_changes():
         lambda: cells.remove_connection(cells[0], cells[2]),
         lambda: cells.remove_cell(cells[4]),
     ]
-    first, _ = take()
+    first, *_ = take()
     assert take()[0] is first
     seen = [first]
     for change in changes:
         change()
-        structure, _ = take()
+        structure, *_ = take()
         assert structure is not seen[-1]
         assert take()[0] is structure
         seen.append(structure)
@@ -280,7 +283,7 @@ def test_space_view_preserves_voronoi_geometry_after_cell_removal(start):
         assert len(run._queue) == 4
         assert len(list(models[0].grid.all_cells.cells)) <= len(points) - (index + 1)
 
-        [[(structure, _)]] = run.get_history()
+        [[(structure, *_)]] = run.get_history()
         ax = structure.draw_matplotlib()
         assert len(ax.collections[0].get_segments()) == expected_edges
         chart = structure.draw_altair()
@@ -291,12 +294,12 @@ def test_the_space_view_keeps_what_was_shown(start):
     """An entry doesn't change when the model moves on."""
     run = start(Walkers, [SpaceView(style)], queue_size=1)
     run.take(wait=True)
-    [[(_, agents)]] = run.get_history()
+    [[(_, agents, *_)]] = run.get_history()
     before = agents["loc"].copy()
     for _ in range(5):
         run.take(wait=True)
     np.testing.assert_array_equal(agents["loc"], before)
-    [[(_, later)]] = run.get_history()
+    [[(_, later, *_)]] = run.get_history()
     assert not np.array_equal(later["loc"], before)
 
 
@@ -897,3 +900,87 @@ def test_back_shows_the_previous_step(make_page):
     # Also after the end, from where it can go forward again
     page.click("Back")
     wait_until(lambda: page.time == 7 and not page.button("Step").disabled)
+
+
+@pytest.mark.parametrize("backend", ["matplotlib", "altair"])
+def test_the_space_view_draws_what_solara_viz_draws(backend, monkeypatch):
+    """An entry looks like the live model did, also after the model moved on."""
+    drawn = []
+
+    def save(figure, *args, **kwargs):
+        if isinstance(figure, Figure):
+            file = io.BytesIO()
+            figure.savefig(file, format="rgba", bbox_inches="tight")
+            drawn.append(file.getvalue())
+        else:
+            drawn.append(figure.to_dict())
+        return solara.Text("")
+
+    monkeypatch.setattr(solara, "FigureMatplotlib", save)
+    monkeypatch.setattr(solara_viz, "_FittedAltairChart", save)
+
+    def draw(function):
+        @solara.component
+        def Page():
+            with solara.Column():
+                function()
+
+        _, context = solara.render(Page(), handle_error=False)
+        context.close()
+        return drawn.pop()
+
+    model = Walkers()
+    model.grid.add_property_layer("heat", np.arange(100.0).reshape(10, 10))
+
+    def color(agent):
+        return AgentPortrayalStyle(color=agent.unique_id)
+
+    def heat(layer):
+        return PropertyLayerStyle(colormap="viridis")
+
+    def post_process(plot):
+        if backend == "altair":
+            return plot.properties(title="after")
+        plot.set_title("after")
+
+    renderer = (
+        SpaceRenderer(model, backend=backend)
+        .setup_structure(color="red")
+        .setup_agents(color, cmap="plasma", colorbar=True)
+        .setup_property_layer(heat)
+    )
+    renderer.post_process = post_process
+    view = SpaceView(
+        color,
+        heat,
+        backend=backend,
+        structure={"color": "red"},
+        post_process=post_process,
+        cmap="plasma",
+        colorbar=True,
+    )
+    take = view.connect(model)
+
+    live = draw(lambda: solara_viz.SpaceRendererComponent(model, renderer))
+    entry = take()
+    model.run_for(1)
+    model.grid.heat[:] = 0
+    assert draw(lambda: view.draw([entry])) == live
+    assert draw(lambda: view.draw([entry])) == live  # drawing doesn't change it
+    assert draw(lambda: view.draw([take()])) != live
+
+
+def test_a_line_plot_has_the_given_colors(monkeypatch):
+    """Each attribute has its own color, and post_process gets the axes."""
+    figures = []
+    monkeypatch.setattr(solara, "FigureMatplotlib", lambda f, **_: figures.append(f))
+    plot = LinePlot(
+        "x_sum",
+        "steps_run",
+        colors=["red", "blue"],
+        post_process=lambda ax: ax.set_title("after"),
+    )
+    plot.draw([plot.connect(Walkers())()])
+    [ax] = figures[0].axes
+    assert [line.get_color() for line in ax.lines] == ["red", "blue"]
+    assert ax.get_title() == "after"

@@ -54,6 +54,7 @@ import functools
 import threading
 import traceback
 from collections.abc import Callable, Collection
+from types import SimpleNamespace
 from typing import Any, Protocol
 
 import solara
@@ -65,8 +66,11 @@ from mesa.experimental.data_collection.basedatarecorder import _concat_snapshots
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.model import Model
 from mesa.visualization import SpaceRenderer
-from mesa.visualization.backends import MatplotlibBackend
-from mesa.visualization.solara_viz import UserInputs, split_model_params
+from mesa.visualization.solara_viz import (
+    SpaceRendererComponent,
+    UserInputs,
+    split_model_params,
+)
 from mesa.visualization.space_drawers import NetworkSpaceDrawer
 
 __all__ = ["Component", "LinePlot", "ModelRun", "SpaceView", "ThreadedViz"]
@@ -87,15 +91,26 @@ class Component(Protocol):
 class LinePlot:
     """A line for each of the given model attributes, over time."""
 
-    def __init__(self, *attributes: str, window: int | None = None):
+    def __init__(
+        self,
+        *attributes: str,
+        window: int | None = None,
+        colors: list[str] | None = None,
+        post_process: Callable | None = None,
+    ):
         """Create the plot.
 
         Args:
             attributes: names of the model attributes to plot, which are numbers.
             window: how many of the last entries to show, or None for all.
+            colors: a color for each attribute.
+            post_process: called with the Matplotlib axes, or with the Altair chart,
+                which it then has to return.
         """
         self.attributes = attributes
         self.window = window
+        self.colors = colors or [None] * len(attributes)
+        self.post_process = post_process
 
     def connect(self, model):
         """Take a snapshot of the attributes for each entry."""
@@ -108,73 +123,139 @@ class LinePlot:
         """Draw the lines."""
         data = _concat_snapshots(history).to_pandas()
         ax = Figure().add_subplot()
-        for name in self.attributes:
-            ax.plot(data["time"], data[name], label=name)
+        for name, color in zip(self.attributes, self.colors, strict=True):
+            ax.plot(data["time"], data[name], label=name, color=color)
         ax.set_xlabel("time")
         ax.legend()
-        solara.FigureMatplotlib(ax.figure, format="png")
+        if self.post_process is not None:
+            self.post_process(ax)
+        solara.FigureMatplotlib(ax.figure, format="png", bbox_inches="tight")
+
+
+class _EntryRenderer(SpaceRenderer):
+    """Draws what was stored for one entry, without reading the model.
+
+    Has the settings of ``renderer``, and draws in the same way.
+    """
+
+    def __init__(self, space_drawer, agents, layers, renderer):
+        self.__dict__.update(renderer.__dict__)
+        self.space_drawer = space_drawer
+        self.backend_renderer = type(renderer.backend_renderer)(space_drawer)
+        self.backend_renderer.initialize_canvas()
+        self._agents = agents
+        self._layers = layers
+
+    def _update_network_drawer(self):
+        """Keep the drawer, because it was made for this entry."""
+
+    def draw_agents(self):
+        """Draw the stored agents."""
+        return self.backend_renderer.draw_agents(
+            dict(self._agents),  # a copy, because drawing removes keys from it
+            **{**self._get_altair_chart_size(), **self.draw_agent_kwargs},
+        )
+
+    def draw_property_layer(self):
+        """Draw the stored property layers."""
+        return self.backend_renderer.draw_property_layer(
+            self.space,  # only for its type and size, which don't change
+            self._layers,
+            self.property_layer_portrayal,
+            **self._get_altair_chart_size(),
+        )
 
 
 class SpaceView:
-    """The agents in the model's space, drawn with Matplotlib.
-
-    Property layers are not shown yet.
-    """
+    """The model's space, drawn in the same way as in ``SolaraViz``."""
 
     window = 1
 
-    def __init__(self, agent_portrayal: Callable):
+    def __init__(
+        self,
+        agent_portrayal: Callable,
+        property_layer_portrayal: Callable | None = None,
+        *,
+        backend: str = "matplotlib",
+        structure: dict[str, Any] | None = None,
+        post_process: Callable | None = None,
+        **kwargs,
+    ):
         """Create the view.
 
         Args:
             agent_portrayal: returns an AgentPortrayalStyle for an agent. It is
                 called on the model thread.
+            property_layer_portrayal: returns a PropertyLayerStyle for the name of a
+                property layer. Without it, the layers are not shown.
+            backend: "matplotlib" or "altair".
+            structure: the arguments for ``SpaceRenderer.setup_structure``.
+            post_process: called with the Matplotlib axes, or with the Altair chart,
+                which it then has to return.
+            **kwargs: the other arguments for ``SpaceRenderer.setup_agents``.
         """
         self.agent_portrayal = agent_portrayal
+        self.property_layer_portrayal = property_layer_portrayal
+        self.backend = backend
+        self.structure = structure or {}
+        self.post_process = post_process
+        self.kwargs = kwargs
 
     def connect(self, model):
-        """Collect the position and style of every agent for each entry."""
-        renderer = SpaceRenderer(model, backend="matplotlib")
+        """Collect the agents and property layers for each entry."""
+        renderer = (
+            SpaceRenderer(model, backend=self.backend)
+            .setup_structure(**self.structure)
+            .setup_agents(self.agent_portrayal, **self.kwargs)
+            .setup_property_layer(self.property_layer_portrayal)
+        )
+        renderer.post_process = self.post_process
+        if "viz_dims" in self.structure:
+            renderer.space_drawer.set_viz_dims(self.structure["viz_dims"])
+        space = renderer.space
         seen = shared = None
 
         def take():
             nonlocal seen, shared
             agents = renderer.backend_renderer.collect_agent_data(
-                renderer.space,
+                space,
                 self.agent_portrayal,
                 default_size=renderer.space_drawer.s_default,
             )
-            structure = renderer.space_drawer
-            if isinstance(renderer.space, Network):
+            layers = None
+            if self.property_layer_portrayal is not None:
+                layers = {
+                    name: layer.copy() for name, layer in space.property_layers.items()
+                }
+            drawer = renderer.space_drawer
+            if isinstance(space, Network):
                 # The model can change the graph, so draw a copy, shared until it does
-                current = [*renderer.space.all_cells.cells, *renderer.space.G.edges]
+                current = [*space.all_cells.cells, *space.G.edges]
                 if current != seen:
                     seen = current
-                    shared = NetworkSpaceDrawer(renderer.space)
+                    shared = NetworkSpaceDrawer(space)
                     shared.graph = shared.graph.copy()
-                structure = shared
-            elif isinstance(renderer.space, VoronoiGrid):
+                drawer = shared
+            elif isinstance(space, VoronoiGrid):
                 # The model can remove cells, so draw a copy, shared until it does
-                current = list(renderer.space.all_cells.cells)
+                current = list(space.all_cells.cells)
                 if current != seen:
                     seen = current
                     shared = copy.copy(renderer.space_drawer)
                     edges = shared._get_unique_segments()
                     shared._get_unique_segments = lambda edges=edges: edges
-                structure = shared
-            return structure, renderer._map_coordinates(agents)
+                drawer = shared
+            return drawer, renderer._map_coordinates(agents), layers, renderer
 
         return take
 
     def draw(self, history):
-        """Draw the space and the agents of the last entry."""
-        structure, agents = history[-1]
-        backend = MatplotlibBackend(structure)
-        backend.initialize_canvas()
-        backend.draw_structure()
-        # a copy, because drawing removes keys from it
-        backend.draw_agents(dict(agents))
-        solara.FigureMatplotlib(backend.fig, format="png")
+        """Draw the space of the last entry."""
+        renderer = _EntryRenderer(*history[-1])
+        # The renderer is new for each entry, so the figure is drawn again
+        SpaceRendererComponent(
+            SimpleNamespace(grid=renderer.space), renderer, dependencies=[renderer]
+        )
 
 
 class ModelRun:
