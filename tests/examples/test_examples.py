@@ -70,11 +70,38 @@ def test_boltzmann_model_init_variants():  # noqa: D103
     assert model.grid.height == 9
 
 
-def test_boltzmann_wealth_legend_matches_agent_colors():
+def draw_space(app, model, monkeypatch):
+    """Return the Altair chart that the page of an app shows of the space."""
+    import solara  # noqa: PLC0415
+
+    from mesa.visualization import solara_viz  # noqa: PLC0415
+
+    charts = []
+
+    def keep(chart, drawer):
+        charts.append(chart.to_dict())
+        return solara.Text("")
+
+    monkeypatch.setattr(solara_viz, "_FittedAltairChart", keep)
+    space = app.page.args[1][0]
+    entry = space.connect(model)()
+
+    @solara.component
+    def Page():
+        with solara.Column():
+            space.draw([entry])
+
+    _, context = solara.render(Page(), handle_error=False)
+    context.close()
+    return charts[0]
+
+
+def test_boltzmann_wealth_legend_matches_agent_colors(monkeypatch):
     """The Wealth legend reads the values the agents are colored by."""
     from mesa.examples.basic.boltzmann_wealth_model import app  # noqa: PLC0415
 
-    spec = app.renderer.canvas.to_dict()
+    model = BoltzmannWealth(scenario=BoltzmannScenario(rng=42))
+    spec = draw_space(app, model, monkeypatch)
     colorbar, agents = spec["layer"][-1]["layer"]
     assert colorbar["encoding"]["fill"]["legend"]["title"] == "Wealth"
     assert colorbar["encoding"]["fill"]["field"] == agents["encoding"]["fill"]["field"]
@@ -334,7 +361,7 @@ def test_pd_grid_app_draws_its_largest_grid():
     assert len(agents) == size**2
 
 
-def test_sugarscape_g1mt():  # noqa: D103
+def test_sugarscape_g1mt(monkeypatch):  # noqa: D103
     from mesa.examples.advanced.sugarscape_g1mt import app  # noqa: PLC0415
     from mesa.examples.advanced.sugarscape_g1mt.model import (  # noqa: PLC0415
         SugarScapeScenario,
@@ -348,7 +375,7 @@ def test_sugarscape_g1mt():  # noqa: D103
     assert app.property_layer_portrayal("sugar").vmax == sugar_max
     assert app.property_layer_portrayal("spice").vmax == spice_max
 
-    spec = app.renderer.canvas.to_dict()
+    spec = draw_space(app, model, monkeypatch)
     domains = {
         sub["encoding"]["color"]["title"]: sub["encoding"]["color"]["scale"]["domain"]
         for sub in spec["layer"][0]["layer"]
