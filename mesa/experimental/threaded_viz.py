@@ -67,8 +67,10 @@ from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.model import Model
 from mesa.visualization import SpaceRenderer
 from mesa.visualization.solara_viz import (
+    _GRID_ITEM_IMAGE_CSS,
     SpaceRendererComponent,
     UserInputs,
+    make_initial_grid_layout,
     split_model_params,
 )
 from mesa.visualization.space_drawers import NetworkSpaceDrawer
@@ -446,9 +448,21 @@ def _Entries(run: ModelRun, components: list[Component], time: float):
     Separate from the controls, because Solara only draws a component again when an
     argument changes. ``time`` changes with every entry, a click on a button doesn't.
     """
-    with solara.Columns():
-        for component, history in zip(components, run.get_history()):
+    layout, set_layout = solara.use_state(make_initial_grid_layout(len(components)))
+    items = []
+    for component, history in zip(components, run.get_history()):
+        # With a height, an image is made to fit in its card
+        with solara.Column(style="height: 100%") as item:
             component.draw(history)
+        items.append(item)
+    solara.Style(_GRID_ITEM_IMAGE_CSS)
+    solara.GridDraggable(
+        items=items,
+        grid_layout=layout,
+        resizable=True,
+        draggable=True,
+        on_grid_layout=set_layout,
+    )
 
 
 @solara.component
@@ -470,7 +484,7 @@ def ThreadedViz(
             of each of the ``model_params``. After a reset the old model still
             finishes the step it is in, so more than one model can run at the same
             time. They shouldn't write to the same file.
-        components: what to show.
+        components: what to show, each in a card that can be moved and resized.
         model_params: parameters of the model, in the same form as for ``SolaraViz``.
             A changed value is used from the next reset.
         live_params: names of the inputs in ``model_params`` that also change the
