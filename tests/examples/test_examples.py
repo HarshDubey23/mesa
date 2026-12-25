@@ -35,11 +35,41 @@ from mesa.examples.basic.boid_flockers.model import BoidsScenario
 from mesa.examples.basic.boltzmann_wealth_model.model import BoltzmannScenario
 from mesa.examples.basic.schelling.model import SchellingScenario
 from mesa.examples.experimental.tram_model.model import TramScenario
+from mesa.experimental.scenarios import RunConfiguration, RunId, run_scenarios
 
 
 def recorded(model, name="model_data"):
     """Return what the model's recorder has stored for a dataset."""
     return model.data_recorder.datasets[name].to_pandas()
+
+
+@pytest.mark.parametrize(
+    ("model_class", "scenario_class"),
+    [
+        (BoltzmannWealth, BoltzmannScenario),
+        (Schelling, SchellingScenario),
+        (WolfSheep, WolfSheepScenario),
+        (SugarscapeG1mt, SugarScapeScenario),
+        (EpsteinCivilViolence, EpsteinScenario),
+        (PdGrid, PrisonersDilemmaScenario),
+        (TransitSystem, TramScenario),
+    ],
+)
+def test_example_runs_as_a_scenario(model_class, scenario_class):
+    """A default RunConfiguration returns all data that an example records."""
+    scenario = scenario_class(rng=42)
+    store = run_scenarios(
+        [scenario], RunConfiguration(model_class, until=3), progress=False
+    )
+    output = store.retrieve_output(RunId(scenario.scenario_id, scenario.replication_id))
+
+    model = model_class(scenario=scenario_class(rng=42))
+    model.run_for(3)
+    model.stop()
+    assert list(output) == list(model.data_recorder.datasets)
+    for name, data in output.items():
+        assert data["time"].max() == 3
+        assert data.equals(recorded(model, name))
 
 
 def test_boltzmann_model():  # noqa: D103
