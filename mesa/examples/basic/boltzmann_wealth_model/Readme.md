@@ -35,7 +35,7 @@ The visualization displays the state of the model but does not influence how age
 
 ## Understanding the Output
 
-The **Gini coefficient** shown in the visualization measures wealth inequality, ranging from 0 (perfect equality) to 1 (perfect inequality). It is computed in `model.py` using Mesa's `DataCollector` at each simulation step.
+The **Gini coefficient** shown in the visualization measures wealth inequality, ranging from 0 (perfect equality) to 1 (perfect inequality). It is computed in `model.py` and recorded with Mesa's `Recorder` at each simulation step.
 
 ## Optional
 
