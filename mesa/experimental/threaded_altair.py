@@ -9,7 +9,7 @@ from typing import Any
 import altair as alt
 import solara
 
-from mesa.experimental.data_collection.basedatarecorder import _concat_snapshots
+from mesa.experimental.data_collection.baserecorder import _concat_snapshots
 from mesa.experimental.threaded_viz import LinePlot
 
 __all__ = ["AltairLinePlot"]

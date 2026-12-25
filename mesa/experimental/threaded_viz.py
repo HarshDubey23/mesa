@@ -66,8 +66,8 @@ import solara
 from matplotlib.figure import Figure
 
 from mesa.discrete_space import Network, VoronoiGrid
-from mesa.experimental.data_collection import ModelDataSet
-from mesa.experimental.data_collection.basedatarecorder import _concat_snapshots
+from mesa.experimental.data_collection import ModelState
+from mesa.experimental.data_collection.baserecorder import _concat_snapshots
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.model import Model
 from mesa.visualization import CommandConsole, SpaceRenderer
@@ -122,8 +122,8 @@ class LinePlot:
         """Take a snapshot of the attributes for each entry."""
         # Without a type, an attribute that is 0 first could not be 0.5 later
         schema = dict.fromkeys(self.attributes, float)
-        dataset = ModelDataSet("plot", model, list(self.attributes), schema=schema)
-        return lambda: dataset.take_snapshot(model.time)
+        state = ModelState("plot", model, list(self.attributes), schema=schema)
+        return lambda: state.take_snapshot(model.time)
 
     def draw(self, history):
         """Draw the lines."""
