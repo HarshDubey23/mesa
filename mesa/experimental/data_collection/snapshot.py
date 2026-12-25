@@ -1,9 +1,9 @@
-"""Snapshots of datasets and the rules for the values in them.
+"""Snapshots of states and the rules for the values in them.
 
-A snapshot is a copy of a dataset at one moment, stored as a
+A snapshot is a copy of a state at one moment, stored as a
 :class:`pyarrow.RecordBatch`. Its first column is ``time``, the moment the
 snapshot was taken. For agent data the next column is ``unique_id``. After that
-come the fields of the dataset.
+come the fields of the state.
 
 Each cell holds a number, a boolean, a string, or a missing value. Integers are
 stored as int64 and floats as float64. Members of a plain Enum are stored by
@@ -14,8 +14,8 @@ missing in a float column, where it is stored as a missing value, so a snapshot
 never contains NaN. In a column of strings or other non-float values, NaN raises
 a ``TypeError``, so use ``None`` there for a missing value.
 
-The type of each column is fixed by the dataset's schema. A schema is either
-passed when the dataset is created or derived from the data. A column whose
+The type of each column is fixed by the state's schema. A schema is either
+passed when the state is created or derived from the data. A column whose
 values are all missing so far has Arrow's null type, until its first real value
 fixes its type. From then on, a value that doesn't fit that type raises a
 ``TypeError``, so the first snapshot taken decides the type of every column the
@@ -36,7 +36,13 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-__all__ = ["Snapshot", "to_arrow_array", "to_arrow_schema", "to_arrow_type"]
+__all__ = [
+    "Snapshot",
+    "is_plain_value",
+    "to_arrow_array",
+    "to_arrow_schema",
+    "to_arrow_type",
+]
 
 Snapshot = pa.RecordBatch
 """A snapshot is a :class:`pyarrow.RecordBatch` with ``time`` as its first column."""
@@ -121,8 +127,7 @@ def to_arrow_schema(
     unknown = set(given) - set(columns)
     if unknown:
         raise ValueError(
-            f"the schema has columns that aren't fields of the dataset: "
-            f"{sorted(unknown)}"
+            f"the schema has columns that aren't fields of the state: {sorted(unknown)}"
         )
 
     fields = []
@@ -199,6 +204,22 @@ def to_arrow_array(values: Any, arrow_type: pa.DataType) -> pa.Array:
         # That also copies the numbers, of which Arrow can keep a view.
         return to_arrow_array(_array_from_python(values), arrow_type)
     return _cast(array, arrow_type)
+
+
+def is_plain_value(value: Any, arrow_type: pa.DataType) -> bool:
+    """Return whether a value surely fits a column of the given type as it is.
+
+    This is much faster than building an array to check a single value. If it
+    returns False, the value can still fit, and :func:`to_arrow_array` decides.
+    """
+    value_type = type(value)
+    if value_type is float:
+        return arrow_type == _PYTHON_TYPES[float]
+    if value_type is int:
+        return arrow_type == _PYTHON_TYPES[int] and -(2**63) <= value < 2**63
+    if value_type is str:  # other strings can have characters that Arrow refuses
+        return arrow_type == _PYTHON_TYPES[str] and value.isascii()
+    return value_type is bool and arrow_type == _PYTHON_TYPES[bool]
 
 
 def _decode(array: pa.Array) -> pa.Array:
