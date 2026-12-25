@@ -24,13 +24,18 @@ before that and use it from the time after.
 A model can make a copy of itself and run it, for example to compare two plans. The
 copy isn't shown, and doesn't wait for Solara or get changed parameters.
 
+The code of a ``CommandConsole`` also runs on the model thread, while the model waits.
+It can read and change the model, but not schedule events or run the model. The model
+only runs then while the page waits for the next entry, so the console and the page
+are at the same time.
+
 A component has two halves, so that it can work on both threads:
 
 - ``connect(model)`` is called once on the model thread. It returns a function
   without arguments that is called for every entry and returns the component's
   part of it. This part may not refer to anything the model still changes.
   The function is called once all events at a time have run, not for each event.
-  It can be called twice for the last time, so it shouldn't count its own calls.
+  It can be called again for the same time, so it shouldn't count its own calls.
 - ``draw(history)`` is called by Solara with the parts of the last ``window``
   entries up to the one that is shown, or of all of them if ``window`` is None. All
   parts of a run are then kept, so they should be small. It can get the same part
@@ -65,12 +70,11 @@ from mesa.experimental.data_collection import ModelDataSet
 from mesa.experimental.data_collection.basedatarecorder import _concat_snapshots
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.model import Model
-from mesa.visualization import SpaceRenderer
+from mesa.visualization import CommandConsole, SpaceRenderer
 from mesa.visualization.solara_viz import (
-    _GRID_ITEM_IMAGE_CSS,
+    ComponentsView,
     SpaceRendererComponent,
     UserInputs,
-    make_initial_grid_layout,
     split_model_params,
 )
 from mesa.visualization.space_drawers import NetworkSpaceDrawer
@@ -279,11 +283,12 @@ class ModelRun:
         Args:
             make_model: creates the model. It is called on the model thread.
             components: the components that need data from the model.
-            queue_size: how many entries the model can be ahead of the display.
+            queue_size: how many entries the model can be ahead of the display. With
+                0, the model only runs while the display waits for an entry.
             steps_back: how many entries before the last one are kept.
         """
-        if queue_size < 1:
-            raise ValueError(f"queue_size must be at least 1, got {queue_size}")
+        if queue_size < 0:
+            raise ValueError(f"queue_size can't be negative, got {queue_size}")
         if steps_back < 0:
             raise ValueError(f"steps_back can't be negative, got {steps_back}")
         self.error: Exception | None = None
@@ -300,7 +305,10 @@ class ModelRun:
         # needs Python 3.13. The condition guards everything below.
         self._changed = threading.Condition()
         self._queue: collections.deque[tuple[float, list[Any]]] = collections.deque()
+        self._wanted = False  # whether the display asked for an entry there wasn't yet
+        self._version = 0
         self._new_values: dict[str, Any] = {}
+        self._calls: collections.deque[tuple[Callable, Callable]] = collections.deque()
         self._closed = False
         self._ended = False
 
@@ -321,16 +329,36 @@ class ModelRun:
         with self._changed:
             self._new_values[name] = value
 
+    def call(self, function: Callable[[Model], Any], done: Callable[[], Any]) -> None:
+        """Call ``function`` with the model, on the model thread while the model waits.
+
+        Args:
+            function: can read and change the model, but not schedule events. It
+                shouldn't raise, because that ends the run.
+            done: called after that, when the entry has what ``function`` changed.
+        """
+        with self._changed:
+            self._calls.append((function, done))
+            self._changed.notify_all()
+
     def _run(self) -> None:
+        model = None
+        takes = []
+
+        def get_parts():
+            return [take() for take in takes]
+
         try:
             model = self._make_model()
-            takes = [component.connect(model) for component in self._components]
+            takes += [component.connect(model) for component in self._components]
 
             def put_entry(signal=None):
                 # A copy of the model has these handlers too, and isn't shown
                 if signal is not None and signal.owner is not model:
                     return
-                if not self._put(model.time, [take() for take in takes]):
+                self._put(model.time, get_parts())
+                self._wait(self._has_room, model, get_parts)
+                if self._closed:
                     model.stop()
 
             # The model waits in here when the queue is full. Everything at the
@@ -356,7 +384,7 @@ class ModelRun:
             model.observe("time", ObservableSignals.CHANGED, set_new_values)
             while not model.stopped:
                 model.run_for(1)
-            put_entry()  # time doesn't move on from the last state
+            self._put(model.time, get_parts())  # time doesn't move on from here
         except Exception as error:
             traceback.print_exception(error)
             self.error = error
@@ -364,18 +392,44 @@ class ModelRun:
             with self._changed:
                 self._ended = True
                 self._changed.notify_all()
+        self._wait(lambda: False, model)  # the console still works after the run
 
-    def _put(self, time: float, parts: list[Any]) -> bool:
-        """Add an entry and wait for room for the next, or return False if closed."""
+    def _put(self, time: float, parts: list[Any]) -> None:
         with self._changed:
-            if self._closed:
-                return False
-            self._queue.append((time, parts))
-            self._changed.notify_all()
-            self._changed.wait_for(
-                lambda: self._closed or len(self._queue) < self._queue_size
-            )
-            return not self._closed
+            if not self._closed:
+                self._queue.append((time, parts))
+                self._changed.notify_all()
+
+    def _has_room(self) -> bool:
+        return len(self._queue) < max(self._queue_size, self._wanted)
+
+    def _wait(
+        self,
+        ready: Callable[[], bool],
+        model: Model | None,
+        get_parts: Callable[[], list[Any]] | None = None,
+    ) -> None:
+        """Wait on the model thread until ``ready`` or closed, and do what is asked."""
+        while True:
+            with self._changed:
+                self._changed.wait_for(lambda: self._closed or self._calls or ready())
+                if self._closed or not self._calls:
+                    return
+                function, done = self._calls.popleft()
+            function(model)
+            if get_parts is not None:
+                self._replace_last(get_parts())
+            done()
+
+    def _replace_last(self, parts: list[Any]) -> None:
+        """Replace the newest entry, in the queue or already shown."""
+        with self._changed:
+            if self._queue:
+                self._queue[-1] = (self._queue[-1][0], parts)
+                return
+            for history, part in zip(self._history, parts):
+                history[-1] = part
+            self._version += 1
 
     def take(self, wait: bool = False) -> bool:
         """Show the next entry, from the queue unless a later one was shown before.
@@ -389,13 +443,19 @@ class ModelRun:
         with self._changed:
             if self._back:
                 self._back -= 1
+                self._version += 1
                 return True
+            if not self._queue:
+                self._wanted = True
+                self._changed.notify_all()
             if wait:
                 self._changed.wait_for(
                     lambda: self._queue or self._ended or self._closed
                 )
             if not self._queue:
                 return False
+            self._wanted = False
+            self._version += 1
             time, parts = self._queue.popleft()
             # A handler of TIME_ADVANCING can stop the model, and then there are two
             # entries for the last time. The page can have stepped back during the wait.
@@ -412,6 +472,7 @@ class ModelRun:
         with self._changed:
             if self.can_step_back:
                 self._back += 1
+                self._version += 1
 
     @property
     def can_step_back(self) -> bool:
@@ -424,6 +485,12 @@ class ModelRun:
         """The model time of the entry that is shown, or None before the first."""
         with self._changed:
             return self._times[-1 - self._back] if self._times else None
+
+    @property
+    def version(self) -> int:
+        """A number that changes each time there is something else to draw."""
+        with self._changed:
+            return self._version
 
     def get_history(self) -> list[list[Any]]:
         """Return the parts to draw for each component, all up to the same entry."""
@@ -442,39 +509,45 @@ class ModelRun:
 
 
 @solara.component
-def _Entries(run: ModelRun, components: list[Component], time: float):
-    """Draw what was shown so far.
+def _Entries(run: ModelRun, components: list[tuple[Component, int]], version: int):
+    """Draw what was shown so far, or empty cards before the first entry.
 
     Separate from the controls, because Solara only draws a component again when an
-    argument changes. ``time`` changes with every entry, a click on a button doesn't.
+    argument changes. ``version`` changes with every entry, a click on a button
+    doesn't change it.
     """
-    layout, set_layout = solara.use_state(make_initial_grid_layout(len(components)))
-    items = []
-    for component, history in zip(components, run.get_history()):
-        # With a height, an image is made to fit in its card
-        with solara.Column(style="height: 100%") as item:
-            component.draw(history)
-        items.append(item)
-    solara.Style(_GRID_ITEM_IMAGE_CSS)
-    solara.GridDraggable(
-        items=items,
-        grid_layout=layout,
-        resizable=True,
-        draggable=True,
-        on_grid_layout=set_layout,
+    history = solara.use_ref(None)
+    # Once, so all cards show the same entry
+    history.current = None if run.time is None else run.get_history()
+
+    def make_card(i, component):
+        @solara.component
+        def Card(entry):
+            # With a height, an image is made to fit in its card
+            with solara.Column(style="height: 100%"):
+                if history.current is not None:
+                    component.draw(history.current[i])
+
+        return Card
+
+    cards = solara.use_memo(
+        lambda: [(make_card(i, c), page) for i, (c, page) in enumerate(components)], []
     )
+    # It gives its second argument to every card. For SolaraViz that is the model.
+    ComponentsView(list(cards), (run, version))
 
 
 @solara.component
 def ThreadedViz(
     make_model: Callable[..., Model],
-    components: list[Component],
+    components: list[Component | tuple[Component, int]],
     model_params: dict[str, Any] | None = None,
     *,
     live_params: Collection[str] = (),
     play_interval: int = 100,
-    queue_size: int = 4,
+    queue_size: int | None = None,
     steps_back: int = 100,
+    name: str | None = None,
 ):
     """Show a model that runs on its own thread.
 
@@ -484,17 +557,30 @@ def ThreadedViz(
             of each of the ``model_params``. After a reset the old model still
             finishes the step it is in, so more than one model can run at the same
             time. They shouldn't write to the same file.
-        components: what to show, each in a card that can be moved and resized.
+        components: what to show, each in a card that can be moved and resized. Give
+            ``(component, page)`` to put it on another page than 0. A
+            ``CommandConsole`` is shown in the sidebar.
         model_params: parameters of the model, in the same form as for ``SolaraViz``.
             A changed value is used from the next reset.
         live_params: names of the inputs in ``model_params`` that also change the
             running model. Each has to be an attribute of the model that can be set.
         play_interval: how long to wait after drawing an entry before showing the
             next, in milliseconds.
-        queue_size: how many entries the model can be ahead of the display.
+        queue_size: how many entries the model can be ahead of the display. The
+            default is 4, or 0 with a ``CommandConsole``, so that the console sees the
+            model at the time that is shown.
         steps_back: how many entries the page can go back. Each one is kept in memory,
             for ``SpaceView`` about 90 KB for 1,000 agents.
+        name: the title of the page.
     """
+    has_console = CommandConsole in components
+    if queue_size is None:
+        queue_size = 0 if has_console else 4
+    paged = [
+        component if isinstance(component, tuple) else (component, 0)
+        for component in components
+        if component is not CommandConsole
+    ]
     inputs, fixed = split_model_params(model_params or {})
     if unknown := set(live_params) - set(inputs):
         raise ValueError(f"live_params without an input: {sorted(unknown)}")
@@ -508,7 +594,7 @@ def ThreadedViz(
     run = solara.use_memo(
         lambda: ModelRun(
             functools.partial(make_model, **values),
-            components,
+            [component for component, _ in paged],
             queue_size,
             steps_back,
         ),
@@ -541,7 +627,7 @@ def ThreadedViz(
             # Solara keeps drawing for as long as there is something new, and a click
             # waits for that. So only take the next entry once this one is drawn.
             drawn.clear()
-            show_next()
+            show_next(wait=queue_size == 0)
             drawn.wait(timeout=5)
 
     # Starts only after the previous one has returned, so there is never more than
@@ -557,9 +643,22 @@ def ThreadedViz(
         playing.value = False
         set_resets(resets + 1)
 
-    if inputs:
-        with solara.Sidebar(), solara.Card("Model Parameters"):
-            UserInputs(inputs, on_change=change)
+    if name:
+        with solara.AppBar():
+            solara.AppBarTitle(name)
+
+    if inputs or has_console:
+        with solara.Sidebar(), solara.Column():
+            if inputs:
+                with solara.Card("Model Parameters"):
+                    UserInputs(inputs, on_change=change)
+            if has_console:
+                with solara.Card("Command Console"):
+                    CommandConsole(
+                        call=lambda function: run.call(
+                            function, lambda: redraw(lambda count: count + 1)
+                        )
+                    )
 
     finished = run.finished
     with solara.Row():
@@ -588,5 +687,4 @@ def ThreadedViz(
     if finished and run.error is not None:
         solara.Error(f"error in model: {run.error}")
 
-    if run.time is not None:
-        _Entries(run, components, run.time)
+    _Entries(run, paged, run.version)

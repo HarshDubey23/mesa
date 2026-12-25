@@ -26,7 +26,7 @@ from mesa.experimental.threaded_viz import (
     ThreadedViz,
 )
 from mesa.time import Schedule
-from mesa.visualization import SpaceRenderer, solara_viz
+from mesa.visualization import CommandConsole, SpaceRenderer, solara_viz
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 from mesa.visualization.space_drawers import VoronoiSpaceDrawer
 
@@ -303,7 +303,7 @@ def test_the_space_view_keeps_what_was_shown(start):
     assert not np.array_equal(later["loc"], before)
 
 
-@pytest.mark.parametrize("queue_size", [1, 4])
+@pytest.mark.parametrize("queue_size", [0, 1, 4])
 def test_the_model_waits_when_the_queue_is_full(start, queue_size):
     """The model is never more than queue_size steps ahead of the display."""
     models = []
@@ -553,10 +553,10 @@ def test_steps_back_can_not_be_negative():
         ModelRun(Walkers, [], steps_back=-1)
 
 
-def test_queue_size_must_be_positive():
-    """Without room for one entry the model could never start."""
-    with pytest.raises(ValueError, match="queue_size"):
-        ModelRun(Walkers, [], queue_size=0)
+def test_queue_size_can_not_be_negative():
+    """The model can't be behind the display."""
+    with pytest.raises(ValueError, match="queue_size can't be negative, got -1"):
+        ModelRun(Walkers, [], queue_size=-1)
 
 
 class Sum:
@@ -578,6 +578,32 @@ class Sum:
         time.sleep(self.draw_time)
         self.drawn.append(history[-1])
         solara.Text(f"Sum: {history[-1]}")
+
+
+@pytest.mark.parametrize("queue_size", [0, 2])
+def test_a_call_changes_the_newest_entry(start, queue_size):
+    """What it changes is seen in the entry of the model's time, and not before."""
+    models, threads, done = [], [], threading.Event()
+
+    def make_model():
+        models.append(Walkers())
+        return models[0]
+
+    def remove_all(model):
+        threads.append(threading.current_thread().name)
+        model.agents.do("remove")
+
+    run = start(make_model, [Sum()], queue_size=queue_size)
+    run.take(wait=True)
+    wait_until(lambda: models[0].time == queue_size)
+    run.call(remove_all, done.set)
+    assert done.wait(timeout=30)
+    sums = {run.time: run.get_history()[0][-1]}
+    for _ in range(queue_size + 1):
+        run.take(wait=True)
+        sums[run.time] = run.get_history()[0][-1]
+    assert [total == 0 for total in sums.values()] == [False] * queue_size + [True] * 2
+    assert threads == ["mesa-model"]
 
 
 class Page:
@@ -617,6 +643,12 @@ class Page:
         """
         wait_until(lambda: self.button(*labels) and not self.button(*labels).disabled)
         self.button(*labels).click()
+
+    def run_in_console(self, code):
+        """Type a line in the console and press Enter."""
+        console = self.rc.find(vw.TextField, id="console-input").widget
+        console.v_model = code
+        console.fire_event("keypress.enter", None)
 
     def texts(self):
         """Return all texts on the page."""
@@ -670,6 +702,72 @@ def test_only_the_model_thread_uses_the_model(make_page):
     page.click("❚❚")
     page.click("Step")
     assert page.models[0].threads == {"mesa-model"}
+
+
+def test_the_console_uses_the_model_that_is_shown(make_page):
+    """Its code runs on the model thread, at the time on the page."""
+    page = make_page(components=[Sum(), CommandConsole])
+    for time_shown in (1, 2):
+        page.click("Step")
+        page.wait_for_time(time_shown)
+        page.run_in_console("model.seen = model.time, model.x_sum")
+        wait_until(lambda: hasattr(page.models[0], "seen"))
+        assert page.models[0].seen == (page.time, page.models[0].x_sum)
+        assert f"Sum: {page.models[0].seen[1]}" in page.texts()
+        del page.models[0].seen
+    page.models[0].threads.clear()
+
+    page.run_in_console("model.agents.do('remove')")
+    wait_until(lambda: "Sum: 0" in page.texts())
+    assert page.time == 2
+    page.click("Step")
+    page.wait_for_time(3)
+    assert page.models[0].threads == {"mesa-model"}
+
+
+def test_the_console_after_an_error_and_after_a_reset(make_page):
+    """The model can be looked at after its run, and Reset gives the new one."""
+    page = make_page(
+        lambda: Walkers(fail_at=2), components=[Sum(), CommandConsole], queue_size=3
+    )
+    page.click("▶")
+    wait_until(lambda: page.rc.find(vw.Alert).widgets)
+    page.run_in_console("model.seen = model.time")
+    wait_until(lambda: hasattr(page.models[0], "seen"))
+    assert page.models[0].seen == 2
+
+    page.click("Reset")
+    wait_until(lambda: len(page.models) == 2 and page.time == 0)
+    page.run_in_console("model.seen = model.time")
+    wait_until(lambda: hasattr(page.models[1], "seen"))
+
+
+def test_a_second_page_and_a_title(make_page):
+    """A component on another page is drawn once that page is open."""
+    first, second = Sum(), Sum()
+    page = make_page(components=[first, (second, 1)], name="Random walk")
+    wait_until(lambda: first.drawn)
+    page.click("Step")
+    page.wait_for_time(1)
+    assert not second.drawn
+    title = page.rc.find(vw.ToolbarTitle).widget
+    assert "".join(title.children) == "Random walk"
+
+    page.rc.find(vw.Tabs).widget.v_model = 1
+    wait_until(lambda: second.drawn)
+    drawn = len(first.drawn)
+    page.click("Step")
+    page.wait_for_time(2)
+    wait_until(lambda: len(second.drawn) >= 2)
+    assert len(first.drawn) == drawn
+
+    page.click("Reset")
+    wait_until(lambda: len(page.models) == 2 and page.time == 0)
+    assert page.rc.find(vw.Tabs).widget.v_model == 1
+    drawn = len(second.drawn)
+    page.click("Step")
+    page.wait_for_time(1)
+    wait_until(lambda: len(second.drawn) > drawn)
 
 
 def test_pause_stops_the_display_and_the_model(make_page):
