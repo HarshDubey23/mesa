@@ -51,8 +51,10 @@ from __future__ import annotations
 import collections
 import copy
 import functools
+import logging
 import threading
 import traceback
+import weakref
 from collections.abc import Callable, Collection
 from typing import Any, Protocol
 
@@ -63,13 +65,14 @@ from mesa.discrete_space import Network, VoronoiGrid
 from mesa.experimental.data_collection import ModelDataSet
 from mesa.experimental.data_collection.basedatarecorder import _concat_snapshots
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
+from mesa.mesa_logging import get_module_logger
 from mesa.model import Model
 from mesa.visualization import SpaceRenderer
 from mesa.visualization.backends import MatplotlibBackend
 from mesa.visualization.solara_viz import UserInputs, split_model_params
 from mesa.visualization.space_drawers import NetworkSpaceDrawer
 
-__all__ = ["Component", "LinePlot", "ModelRun", "SpaceView", "ThreadedViz"]
+__all__ = ["Component", "EventLog", "LinePlot", "ModelRun", "SpaceView", "ThreadedViz"]
 
 
 class Component(Protocol):
@@ -175,6 +178,57 @@ class SpaceView:
         # a copy, because drawing removes keys from it
         backend.draw_agents(dict(agents))
         solara.FigureMatplotlib(backend.fig, format="png")
+
+
+class EventLog:
+    """The events that ran at the last entries, from Mesa's log.
+
+    Mesa only logs them after this::
+
+        logging.getLogger("MESA.mesa.time.events").setLevel(logging.DEBUG)
+
+    If the model runs a copy of itself, the events of the copy are shown as well.
+    """
+
+    def __init__(self, window: int = 10):
+        """Create the view.
+
+        Args:
+            window: how many of the last entries to show the events of.
+        """
+        self.window = window
+
+    def connect(self, model):
+        """Collect the messages that are logged on the model thread for each entry."""
+        thread = threading.get_ident()
+        new, messages, time = [], [], None
+
+        class Handler(logging.Handler):
+            def emit(self, record):
+                # Every session has a model with a thread and a handler of its own
+                if record.thread == thread:
+                    new.append(record.getMessage())
+
+        def take():
+            nonlocal messages, time
+            # A second entry for the last time replaces the first
+            messages = [*(messages if model.time == time else ()), *new]
+            time = model.time
+            new.clear()
+            return messages
+
+        logger, handler = get_module_logger("mesa.time.events"), Handler()
+        logger.addHandler(handler)
+        # The function is gone once the run has ended
+        weakref.finalize(take, logger.removeHandler, handler)
+        return take
+
+    def draw(self, history):
+        """Show the messages, with the last one at the top."""
+        lines = [message for messages in history for message in messages]
+        solara.Preformatted(
+            "\n".join(reversed(lines)), style_="max-height: 400px; overflow: auto"
+        )
 
 
 class ModelRun:

@@ -1,6 +1,8 @@
 """Tests for running a model on its own thread behind a queue."""
 
 import copy
+import gc
+import logging
 import random
 import threading
 import time
@@ -18,6 +20,7 @@ from mesa.experimental.mesa_signals import (
     ModelSignals,
 )
 from mesa.experimental.threaded_viz import (
+    EventLog,
     LinePlot,
     ModelRun,
     SpaceView,
@@ -180,6 +183,52 @@ def test_a_later_entry_for_the_same_time_replaces_the_first(start):
     assert [batch["time"][0].as_py() for batch in plot] == [0, 1, 2]
     run.step_back()
     assert run.time == 1
+
+
+class Clocks(Model):
+    """Runs events with its own name at different times, and stops itself at time 3."""
+
+    def __init__(self, name):
+        """Schedule the events."""
+        super().__init__(rng=1)
+        self.ring = getattr(self, f"ring_{name}")
+        for at in (0.5, 1.0, 1.0, 2.5):
+            self.schedule_event(self.ring, at=at)
+        self.schedule_event(self.stop, at=3.0)
+
+    def ring_a(self):
+        """Do nothing; only the call matters."""
+
+    def ring_b(self):
+        """Do nothing; only the call matters."""
+
+
+def test_the_event_log_shows_the_events_of_each_entry(start, monkeypatch):
+    """Two runs at once each show their own events, and leave no handler behind."""
+    logger = logging.getLogger("MESA.mesa.time.events")
+    monkeypatch.setattr(logger, "level", logging.DEBUG)
+    logger.manager._clear_cache()
+    before = list(logger.handlers)
+    runs = {name: start(lambda name=name: Clocks(name), [EventLog()]) for name in "ab"}
+    for name, run in runs.items():
+        entries = {}
+        while run.take(wait=True):
+            entries[run.time] = run.get_history()[0][-1]
+        ring, step = f"executing Clocks.ring_{name}", "executing Model.step"
+        assert entries == {
+            0: [],
+            0.5: [f"t=0.5 {ring}"],
+            1: [f"t=1.0 {step}", f"t=1.0 {ring}", f"t=1.0 {ring}"],
+            2: [f"t=2.0 {step}"],
+            2.5: [f"t=2.5 {ring}"],
+            3: [f"t=3.0 {step}", "t=3.0 executing Model.stop"],
+        }
+
+    def has_no_handler_left():
+        gc.collect()
+        return logger.handlers == before
+
+    wait_until(has_no_handler_left)
 
 
 def test_the_space_view_draws_the_network_of_that_step(start):
