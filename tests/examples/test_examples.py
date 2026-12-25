@@ -821,43 +821,37 @@ def test_sugarscape_trader_stops_at_grid_boundary():
 
 
 @pytest.mark.parametrize(
-    ("app_module", "model_name"),
+    ("app_module", "changed"),
     [
-        ("mesa.examples.basic.boltzmann_wealth_model.app", "model"),
-        ("mesa.examples.basic.boid_flockers.app", "model"),
-        ("mesa.examples.basic.conways_game_of_life.app", "model1"),
-        ("mesa.examples.basic.schelling.app", "model1"),
-        ("mesa.examples.basic.virus_on_network.app", "model1"),
-        ("mesa.examples.advanced.alliance_formation.app", "model"),
-        ("mesa.examples.advanced.epstein_civil_violence.app", "epstein_model"),
-        ("mesa.examples.advanced.pd_grid.app", "initial_model"),
-        ("mesa.examples.advanced.sugarscape_g1mt.app", "model"),
-        ("mesa.examples.advanced.wolf_sheep.app", "model"),
-        ("mesa.examples.experimental.tram_model.app", "model"),
+        ("mesa.examples.basic.boltzmann_wealth_model.app", {}),
+        ("mesa.examples.basic.boid_flockers.app", {}),
+        ("mesa.examples.basic.conways_game_of_life.app", {}),
+        ("mesa.examples.basic.schelling.app", {}),
+        ("mesa.examples.basic.virus_on_network.app", {}),
+        ("mesa.examples.advanced.alliance_formation.app", {}),
+        ("mesa.examples.advanced.epstein_civil_violence.app", {}),
+        ("mesa.examples.advanced.pd_grid.app", {}),
+        ("mesa.examples.advanced.sugarscape_g1mt.app", {}),
+        ("mesa.examples.advanced.wolf_sheep.app", {}),
+        ("mesa.examples.advanced.wolf_sheep.app", {"grass": False}),
+        ("mesa.examples.experimental.tram_model.app", {}),
     ],
 )
-def test_app_starts_with_the_model_its_controls_show(app_module, model_name):
-    """Reset with untouched controls builds the same model the app started with."""
-    from mesa.visualization.solara_viz import (  # noqa: PLC0415
-        _build_model_init_kwargs,
-        split_model_params,
-    )
+def test_app_runs_with_its_controls(app_module, changed):
+    """The page's model starts from its controls, and gives every component its data."""
+    from mesa.experimental.threaded_viz import ModelRun  # noqa: PLC0415
+    from mesa.visualization.solara_viz import split_model_params  # noqa: PLC0415
 
-    app = importlib.import_module(app_module)
-    model = getattr(app, model_name)
-    user_params, fixed_params = split_model_params(app.model_params)
-    controls = {**fixed_params, **{k: v.get("value") for k, v in user_params.items()}}
-    reset = type(model)(
-        **_build_model_init_kwargs(
-            model,
-            controls,
-            add_scenario_when_empty=True,
-            require_model_accepts_scenario=True,
-        )
-    )
-
-    assert dict(model.scenario) == dict(reset.scenario)
-    assert model.scenario.seed_sequence.entropy == reset.scenario.seed_sequence.entropy
+    make_model, components, params = importlib.import_module(app_module).page.args
+    inputs, fixed = split_model_params(params)
+    controls = {**fixed, **{k: v.get("value") for k, v in inputs.items()}, **changed}
+    run = ModelRun(lambda: make_model(**controls), components)
+    close = run.start()
+    try:
+        assert run.take(wait=True) and run.take(wait=True), run.error
+        assert all(run.get_history())
+    finally:
+        close()
 
 
 def test_sugarscape_price_is_nan_without_trades():

@@ -114,6 +114,14 @@ class SugarscapeG1mt(mesa.Model):
             ),
         )
 
+    @property
+    def n_traders(self):
+        return len(self.agents)
+
+    @property
+    def price(self):
+        return geometric_mean(flatten([a.prices for a in self.agents]))
+
     def step(self):
         """
         Unique step function that does staged activation of sugar and spice

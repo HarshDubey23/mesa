@@ -7,12 +7,8 @@ from mesa.examples.advanced.epstein_civil_violence.model import (
     EpsteinCivilViolence,
     EpsteinScenario,
 )
-from mesa.visualization import (
-    Slider,
-    SolaraViz,
-    SpaceRenderer,
-    make_plot_component,
-)
+from mesa.experimental.threaded_viz import LinePlot, SpaceView, ThreadedViz
+from mesa.visualization import Slider
 from mesa.visualization.components import AgentPortrayalStyle
 
 COP_COLOR = "#000000"
@@ -51,8 +47,6 @@ model_params = {
         "value": 42,
         "label": "Random Seed",
     },
-    "height": 40,
-    "width": 40,
     "citizen_density": Slider("Initial Agent Density", 0.7, 0.1, 0.9, 0.1),
     "cop_density": Slider("Initial Cop Density", 0.04, 0.0, 0.1, 0.01),
     "citizen_vision": Slider("Citizen Vision", 7, 1, 10, 1),
@@ -74,22 +68,15 @@ model_params = {
 }
 
 
-chart_component = make_plot_component(
-    {state.name.lower(): agent_colors[state] for state in CitizenState}
-)
-
-epstein_model = EpsteinCivilViolence(scenario=EpsteinScenario(rng=42))
-renderer = SpaceRenderer(epstein_model, backend="matplotlib").setup_agents(
-    citizen_cop_portrayal
-)
-renderer.render()
-renderer.post_process = post_process
-
-page = SolaraViz(
-    epstein_model,
-    renderer,
-    components=[chart_component],
-    model_params=model_params,
-    name="Epstein Civil Violence",
+page = ThreadedViz(
+    lambda **params: EpsteinCivilViolence(scenario=EpsteinScenario(**params)),
+    [
+        SpaceView(citizen_cop_portrayal, post_process=post_process),
+        LinePlot(
+            *(state.name for state in CitizenState),
+            colors=[agent_colors[state] for state in CitizenState],
+        ),
+    ],
+    model_params,
 )
 page  # noqa

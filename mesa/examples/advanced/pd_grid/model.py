@@ -77,6 +77,10 @@ class PdGrid(mesa.Model):
 
         self.datacollector.collect(self)
 
+    @property
+    def cooperating_agents(self):
+        return len([a for a in self.agents if a.move == "C"])
+
     def step(self):
         # Activate all agents, based on the activation regime
         match self.activation_order:

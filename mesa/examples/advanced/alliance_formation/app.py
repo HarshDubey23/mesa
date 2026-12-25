@@ -7,8 +7,7 @@ from mesa.examples.advanced.alliance_formation.model import (
     AllianceScenario,
     MultiLevelAllianceModel,
 )
-from mesa.visualization import SolaraViz
-from mesa.visualization.utils import update_counter
+from mesa.experimental.threaded_viz import ThreadedViz
 
 model_params = {
     "rng": {
@@ -34,50 +33,46 @@ model_params = {
     },
 }
 
-# Create visualization elements. The visualization elements are solara components
-# that receive the model instance as a "prop" and display it in a certain way.
-# Under the hood these are just classes that receive the model instance.
-# You can also author your own visualization elements, which can also be functions
-# that receive the model instance and return a valid solara component.
+# A visualization element has two halves. connect gets the model, and returns a
+# function that returns what to draw at each time. This runs next to the model, so
+# it returns a copy of what the model still changes. draw only gets those copies,
+# and displays them with solara.
 
 
-@solara.component
-def plot_network(model):
-    update_counter.get()
-    g = model.network
-    pos = nx.multipartite_layout(g, subset_key="level", align="horizontal")
-    fig = Figure()
-    ax = fig.subplots()
-    labels = {agent.unique_id: agent.unique_id for agent in model.agents}
-    node_sizes = [g.nodes[node]["size"] for node in g.nodes]
-    node_colors = [g.nodes[node]["level"] for node in g.nodes()]
+class NetworkPlot:
+    window = 1
 
-    nx.draw(
-        g,
-        pos,
-        node_size=node_sizes,
-        node_color=node_colors,
-        cmap=plt.cm.coolwarm,
-        labels=labels,
-        ax=ax,
-    )
-    ax.set_axis_off()
+    def connect(self, model):
+        return model.network.copy
 
-    solara.FigureMatplotlib(fig)
+    def draw(self, history):
+        g = history[-1]
+        pos = nx.multipartite_layout(g, subset_key="level", align="horizontal")
+        fig = Figure()
+        ax = fig.subplots()
+        node_sizes = [g.nodes[node]["size"] for node in g.nodes]
+        node_colors = [g.nodes[node]["level"] for node in g.nodes()]
+
+        nx.draw(
+            g,
+            pos,
+            node_size=node_sizes,
+            node_color=node_colors,
+            cmap=plt.cm.coolwarm,
+            with_labels=True,
+            ax=ax,
+        )
+        ax.set_axis_off()
+
+        solara.FigureMatplotlib(fig)
 
 
-# Create initial model instance
-model = MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=42))
-
-# Create the SolaraViz page. This will automatically create a server and display the
-# visualization elements in a web browser.
 # Display it using the following command in the example directory:
 # solara run app.py
 # It will automatically update and display any changes made to this file
-page = SolaraViz(
-    model,
-    components=[plot_network],
-    model_params=model_params,
-    name="Alliance Formation Model",
+page = ThreadedViz(
+    lambda **params: MultiLevelAllianceModel(scenario=AllianceScenario(**params)),
+    [NetworkPlot()],
+    model_params,
 )
 page  # noqa

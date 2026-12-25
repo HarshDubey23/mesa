@@ -2,7 +2,8 @@ from mesa.examples.advanced.sugarscape_g1mt.model import (
     SugarscapeG1mt,
     SugarScapeScenario,
 )
-from mesa.visualization import Slider, SolaraViz, SpaceRenderer, make_plot_component
+from mesa.experimental.threaded_viz import LinePlot, SpaceView, ThreadedViz
+from mesa.visualization import Slider
 from mesa.visualization.components import AgentPortrayalStyle, PropertyLayerStyle
 
 
@@ -53,31 +54,21 @@ model_params = {
     "enable_trade": {"type": "Checkbox", "value": True, "label": "Enable Trading"},
 }
 
-model = SugarscapeG1mt(scenario=SugarScapeScenario(rng=42))
-
-# Here, the renderer uses the Altair backend, while the plot components
-# use the Matplotlib backend.
+# Here, the space uses the Altair backend, while the plots use Matplotlib.
 # Both can be mixed and matched to enhance the visuals of your model.
-renderer = (
-    SpaceRenderer(model, backend="altair")
-    .setup_agents(agent_portrayal)
-    .setup_property_layer(property_layer_portrayal)
-)
-renderer.render()
-
-renderer.post_process = post_process
-
-# Note: It is advised to switch the pages after pausing the model
-# on the Solara dashboard.
-page = SolaraViz(
-    model,
-    renderer,
-    components=[
-        make_plot_component("#Traders", page=1),
-        make_plot_component("Price", page=1),
+page = ThreadedViz(
+    lambda **params: SugarscapeG1mt(scenario=SugarScapeScenario(**params)),
+    [
+        SpaceView(
+            agent_portrayal,
+            property_layer_portrayal,
+            backend="altair",
+            post_process=post_process,
+        ),
+        LinePlot("n_traders"),
+        LinePlot("price"),
     ],
-    model_params=model_params,
-    name="Sugarscape {G1, M, T}",
+    model_params,
     play_interval=150,
 )
 page  # noqa

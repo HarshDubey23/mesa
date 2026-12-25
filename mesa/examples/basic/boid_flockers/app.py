@@ -1,7 +1,8 @@
 from matplotlib.markers import MarkerStyle
 
 from mesa.examples.basic.boid_flockers.model import BoidFlockers, BoidsScenario
-from mesa.visualization import Slider, SolaraViz, SpaceRenderer
+from mesa.experimental.threaded_viz import SpaceView, ThreadedViz
+from mesa.visualization import Slider
 from mesa.visualization.components import AgentPortrayalStyle
 
 # Pre-compute markers for different angles (e.g., every 10 degrees)
@@ -67,22 +68,9 @@ model_params = {
     ),
 }
 
-model = BoidFlockers(scenario=BoidsScenario(rng=42, speed=5))
-
-# Quickest way to visualize grid along with agents or property layers.
-renderer = (
-    SpaceRenderer(
-        model,
-        backend="matplotlib",
-    )
-    .setup_agents(boid_draw)
-    .render()
-)
-
-page = SolaraViz(
-    model,
-    renderer,
-    model_params=model_params,
-    name="Boid Flocking Model",
+page = ThreadedViz(
+    lambda **params: BoidFlockers(scenario=BoidsScenario(**params)),
+    [SpaceView(boid_draw)],
+    model_params,
 )
 page  # noqa

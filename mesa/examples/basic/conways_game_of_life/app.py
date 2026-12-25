@@ -1,8 +1,5 @@
 from mesa.examples.basic.conways_game_of_life.model import ConwaysGameOfLife
-from mesa.visualization import (
-    SolaraViz,
-    SpaceRenderer,
-)
+from mesa.experimental.threaded_viz import SpaceView, ThreadedViz
 from mesa.visualization.components import AgentPortrayalStyle
 
 
@@ -52,22 +49,12 @@ model_params = {
     },
 }
 
-# Create initial model instance
-model1 = ConwaysGameOfLife(rng=42)
-
-renderer = SpaceRenderer(model1, backend="matplotlib").setup_agents(agent_portrayal)
-renderer.render()
-renderer.post_process = post_process
-
-# Create the SolaraViz page. This will automatically create a server and display the
-# visualization elements in a web browser.
 # Display it using the following command in the example directory:
 # solara run app.py
 # It will automatically update and display any changes made to this file
-page = SolaraViz(
-    model1,
-    renderer,
-    model_params=model_params,
-    name="Game of Life",
+page = ThreadedViz(
+    ConwaysGameOfLife,
+    [SpaceView(agent_portrayal, post_process=post_process)],
+    model_params,
 )
 page  # noqa

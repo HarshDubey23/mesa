@@ -195,9 +195,8 @@ def draw_tram(ax, style, route, heading):
     )
 
 
-def draw_track_view(ax, model, style):
+def draw_track_view(ax, route, speed, style):
     """Set up the track axis and draw the route with the tram on it."""
-    route = model.route
     span = route[-1] - route[0]
     margin = span * 0.04
 
@@ -214,7 +213,7 @@ def draw_track_view(ax, model, style):
     ax.set_ylim(0.1, 0.95)
 
     draw_track(ax, route, span)
-    draw_tram(ax, style, route, model.tram.speed)
+    draw_tram(ax, style, route, speed)
 
     ax.set_yticks([])
     ax.set_xlabel("position along route (m)", fontsize=LABEL_SIZE)

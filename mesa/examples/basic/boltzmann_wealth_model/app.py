@@ -2,12 +2,8 @@ from mesa.examples.basic.boltzmann_wealth_model.model import (
     BoltzmannScenario,
     BoltzmannWealth,
 )
+from mesa.experimental.threaded_viz import LinePlot, SpaceView, ThreadedViz
 from mesa.mesa_logging import INFO, log_to_stderr
-from mesa.visualization import (
-    SolaraViz,
-    SpaceRenderer,
-    make_plot_component,
-)
 from mesa.visualization.components import AgentPortrayalStyle
 
 log_to_stderr(INFO)
@@ -39,46 +35,24 @@ model_params = {
 }
 
 
-model = BoltzmannWealth(
-    scenario=BoltzmannScenario(
-        rng=42,
-        n=50,
-        width=10,
-        height=10,
-    )
-)
-
-# The SpaceRenderer is responsible for drawing the model's space and agents.
-# It builds the visualization in layers, first drawing the grid structure,
-# and then drawing the agents on top. It uses a specified backend
-# (like "altair" or "matplotlib") for creating the plots.
-
-renderer = (
-    SpaceRenderer(model, backend="altair")
-    .setup_structure(  # To customize the grid appearance.
-        color="black", linestyle="--", alpha=0.3
-    )
-    .setup_agents(  # Color by wealth, with a colorbar to read it from.
-        agent_portrayal,
-        cmap="viridis",
-        vmin=0,
-        vmax=10,
-        colorbar=True,
-        colorbar_label="Wealth",
-    )
-)
-renderer.render()
-
-# Creates a line plot component from the model's "Gini" datacollector.
-GiniPlot = make_plot_component("Gini")
-
-# The SolaraViz page combines the model, renderer, and components into a web interface.
 # To run the visualization, save this code as app.py and run `solara run app.py`
-page = SolaraViz(
-    model,
-    renderer,
-    components=[GiniPlot],
-    model_params=model_params,
-    name="Boltzmann Wealth Model",
+page = ThreadedViz(
+    lambda **params: BoltzmannWealth(scenario=BoltzmannScenario(**params)),
+    [
+        SpaceView(
+            agent_portrayal,
+            backend="altair",
+            # To customize the grid appearance.
+            structure={"color": "black", "linestyle": "--", "alpha": 0.3},
+            # Color by wealth, with a colorbar to read it from.
+            cmap="viridis",
+            vmin=0,
+            vmax=10,
+            colorbar=True,
+            colorbar_label="Wealth",
+        ),
+        LinePlot("gini"),
+    ],
+    model_params,
 )
 page  # noqa

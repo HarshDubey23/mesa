@@ -1,14 +1,7 @@
-import solara
-
 from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheep, WolfSheepScenario
-from mesa.visualization import (
-    CommandConsole,
-    Slider,
-    SolaraViz,
-    SpaceRenderer,
-    make_plot_component,
-)
+from mesa.experimental.threaded_viz import LinePlot, SpaceView, ThreadedViz
+from mesa.visualization import Slider
 from mesa.visualization.components import AgentPortrayalStyle
 
 
@@ -74,37 +67,18 @@ def post_process_lines(ax):
     ax.legend(loc="center left", bbox_to_anchor=(1, 0.9))
 
 
-lineplot_with_grass, _ = make_plot_component(
-    {"Wolves": "tab:orange", "Sheep": "tab:cyan", "Grass": "tab:green"},
-    post_process=post_process_lines,
-)
-lineplot_without_grass, _ = make_plot_component(
-    {"Wolves": "tab:orange", "Sheep": "tab:cyan"},
-    post_process=post_process_lines,
-)
-
-
-@solara.component
-def lineplot_component(model):
-    """Plot the measures this model collects.
-
-    The collector only has a Grass column when grass is enabled, so asking the
-    plot for it with grass off would fail.
-    """
-    plot = lineplot_with_grass if model.grass else lineplot_without_grass
-    return plot(model)
-
-
-model = WolfSheep(scenario=WolfSheepScenario(rng=42))
-renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(wolf_sheep_portrayal)
-renderer.render()
-renderer.post_process = post_process_space
-
-page = SolaraViz(
-    model,
-    renderer,
-    components=[lineplot_component, CommandConsole],
-    model_params=model_params,
-    name="Wolf Sheep",
+page = ThreadedViz(
+    lambda **params: WolfSheep(scenario=WolfSheepScenario(**params)),
+    [
+        SpaceView(wolf_sheep_portrayal, post_process=post_process_space),
+        LinePlot(
+            "n_wolves",
+            "n_sheep",
+            "n_grass",
+            colors=["tab:orange", "tab:cyan", "tab:green"],
+            post_process=post_process_lines,
+        ),
+    ],
+    model_params,
 )
 page  # noqa

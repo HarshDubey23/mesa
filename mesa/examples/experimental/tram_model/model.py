@@ -85,6 +85,16 @@ class TransitSystem(Model):
         # on the event queue, so model.time is meaningful from the very first entry.
         self.schedule_event(self.tram.depart, at=0.0)
 
+    @property
+    def speed(self) -> float:
+        """The speed of the tram, m/s."""
+        return self.tram.speed
+
+    @property
+    def position(self) -> float:
+        """The position of the tram along the route, m."""
+        return self.tram.position
+
     def step(self) -> None:
         """Sample the tram's continuous states once per time unit.
 

@@ -77,6 +77,18 @@ class VirusOnNetwork(Model):
 
         self.datacollector.collect(self)
 
+    @property
+    def infected(self):
+        return number_infected(self)
+
+    @property
+    def susceptible(self):
+        return number_susceptible(self)
+
+    @property
+    def resistant(self):
+        return number_resistant(self)
+
     def resistant_susceptible_ratio(self):
         try:
             return number_state(self, State.RESISTANT) / number_state(

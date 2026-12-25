@@ -10,8 +10,8 @@ from mesa.examples.experimental.tram_model.utils import (
     draw_track_view,
     tram_portrayal,
 )
-from mesa.visualization import Slider, SolaraViz, make_plot_component
-from mesa.visualization.utils import update_counter
+from mesa.experimental.threaded_viz import LinePlot, ThreadedViz
+from mesa.visualization import Slider
 
 model_params = {
     "rng": {
@@ -28,38 +28,43 @@ model_params = {
 }
 
 
-@solara.component
-def plot_track(model):
+class TrackPlot:
     """Draw the route as a line of stations with the tram at its current position."""
-    update_counter.get()
-    tram = model.tram
-    style = tram_portrayal(tram)
 
-    fig = Figure(figsize=(7 * SCALE, 2.1 * SCALE))
-    ax = fig.subplots()
+    window = 1
 
-    draw_track_view(ax, model, style)
-    ax.set_title(
-        f"t={model.time:.1f}s   |   {tram.position:.1f} m   |   "
-        f"{tram.speed:.1f} m/s   |   {style['phase']}",
-        color=style["color"],
-        fontsize=TITLE_SIZE,
-    )
-    fig.tight_layout()
+    def connect(self, model):
+        return lambda: (
+            model.time,
+            model.route,
+            model.speed,
+            tram_portrayal(model.tram),
+        )
 
-    solara.FigureMatplotlib(fig)
+    def draw(self, history):
+        time, route, speed, style = history[-1]
+        fig = Figure(figsize=(7 * SCALE, 2.1 * SCALE))
+        ax = fig.subplots()
+
+        draw_track_view(ax, route, speed, style)
+        ax.set_title(
+            f"t={time:.1f}s   |   {style['position']:.1f} m   |   "
+            f"{speed:.1f} m/s   |   {style['phase']}",
+            color=style["color"],
+            fontsize=TITLE_SIZE,
+        )
+        fig.tight_layout()
+
+        solara.FigureMatplotlib(fig)
 
 
-SpeedPlot = make_plot_component({"Speed": SPEED_COLOR})
-PositionPlot = make_plot_component({"Position": POSITION_COLOR})
-
-
-model = TransitSystem(scenario=TramScenario(rng=42))
-
-page = SolaraViz(
-    model,
-    components=[SpeedPlot, PositionPlot, plot_track],
-    model_params=model_params,
-    name="Tram Route Model",
+page = ThreadedViz(
+    lambda **params: TransitSystem(scenario=TramScenario(**params)),
+    [
+        LinePlot("speed", colors=[SPEED_COLOR]),
+        LinePlot("position", colors=[POSITION_COLOR]),
+        TrackPlot(),
+    ],
+    model_params,
 )
 page  # noqa

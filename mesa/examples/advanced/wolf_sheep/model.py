@@ -136,6 +136,21 @@ class WolfSheep(Model):
         # Collect initial data
         self.datacollector.collect(self)
 
+    @property
+    def n_wolves(self):
+        return len(self.agents_by_type[Wolf])
+
+    @property
+    def n_sheep(self):
+        return len(self.agents_by_type[Sheep])
+
+    @property
+    def n_grass(self):
+        """Number of patches with fully grown grass, or NaN without grass."""
+        if not self.grass:
+            return float("nan")
+        return len(self.agents_by_type[GrassPatch].select(lambda a: a.fully_grown))
+
     def step(self):
         """Execute one step of the model."""
         # First activate all sheep, then all wolves, both in random order
