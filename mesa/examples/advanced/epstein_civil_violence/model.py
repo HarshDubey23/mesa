@@ -118,7 +118,7 @@ class EpsteinCivilViolence(mesa.Model):
         self.datacollector.collect(self)
 
         if self.steps > self.scenario.max_iters:
-            self.running = False
+            self.stop()
 
     def _update_counts(self):
         """Helper function for counting nr. of citizens in given state."""

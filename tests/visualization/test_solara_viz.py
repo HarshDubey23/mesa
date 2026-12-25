@@ -636,7 +636,7 @@ def test_interval_sliders_show_the_intervals_in_use():
 
 
 def test_step_button_stops_when_model_stops_running():
-    """Step with render_interval > 1 must not step past model.running = False."""
+    """Step with render_interval > 1 must not step past model.stop()."""
 
     class StoppingModel(mesa.Model):
         def __init__(self):
@@ -646,7 +646,7 @@ def test_step_button_stops_when_model_stops_running():
         def step(self):
             self.step_calls += 1
             if self.step_calls >= 3:
-                self.running = False
+                self.stop()
 
     model = StoppingModel()
 

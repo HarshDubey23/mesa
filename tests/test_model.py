@@ -1,11 +1,14 @@
 """Tests for model.py."""
 
+import warnings
+
 import numpy as np
 import pytest
 
 from mesa.agent import Agent, AgentSet
 from mesa.experimental.devs.simulator import DEVSimulator
 from mesa.model import Model
+from mesa.time import Priority
 
 
 def test_model_set_up():
@@ -54,12 +57,77 @@ def test_running():
         def step(self):
             """Stop at step 10."""
             if self.steps == 10:
-                self.running = False
+                self.stop()
 
     model = TestModel()
     model.run_model()
     assert model.steps == 10
     assert model.time == 10.0
+    assert model.running is False
+
+
+def test_stop_ends_run():
+    """stop() ends the active run after the current event, and for good."""
+    model = Model()
+    times = []
+
+    def add_time():
+        times.append(model.time)
+
+    for time in (1.5, 2.5, 3.5):
+        model.schedule_event(add_time, at=time)
+    model.schedule_event(model.stop, at=2.5, priority=Priority.HIGH)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        model.run_for(10)
+        model.stop()  # does nothing the second time
+
+    assert times == [1.5]
+    assert model.time == 2.5
+    for advance in (model.step, lambda: model.run_for(1), lambda: model.run_until(9)):
+        with pytest.raises(RuntimeError, match="stopped model"):
+            advance()
+    assert model.time == 2.5
+
+
+def test_setting_running_to_false_is_deprecated():
+    """Setting running to False warns at the caller, and works as before."""
+
+    class OldModel(Model):
+        def step(self):
+            self.running = self.steps < 3
+
+    model = OldModel()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        model.running = True
+        model.run_for(2)
+    with pytest.warns(FutureWarning, match=r"Call model\.stop\(\) instead") as record:
+        model.run_model()
+    assert [warning.filename for warning in record] == [__file__]
+    assert model.steps == 3
+    assert not model.running
+
+    with pytest.warns(FutureWarning):
+        model.run_for(2)  # run_for never looked at running
+    assert model.time == 5
+
+
+def test_stop_with_running_in_class_body():
+    """A model class that sets running in its own body can use stop() as well."""
+
+    class OldModel(Model):
+        running: bool = True
+
+        def step(self):
+            if self.steps == 3:
+                self.stop()
+
+    model = OldModel()
+    model.run_model()
+    assert model.steps == 3
+    assert not model.running
 
 
 def test_step_continues_after_exception():

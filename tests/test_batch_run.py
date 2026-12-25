@@ -510,7 +510,7 @@ class SparseCollectionModel(Model):
         self.agent.step()
 
         if self.steps >= 20:
-            self.running = False
+            self.stop()
 
 
 def test_batch_run_sparse_collection():

@@ -3,6 +3,22 @@ This guide contains breaking changes between major Mesa versions and how to reso
 
 Non-breaking changes aren't included, for those see our [Release history](https://github.com/mesa/mesa/releases).
 
+## Mesa 3.6.0
+### `self.running = False` is replaced by `self.stop()`
+A model that ends its own run now calls `self.stop()`. This also ends a run started with `run_for` or `run_until`, which `self.running = False` never did. Setting `running` to `False` still works as before, but gives a `FutureWarning`. In Mesa 4.0 it raises an error.
+
+```python
+# Old
+if self.done:
+    self.running = False
+
+# New
+if self.done:
+    self.stop()
+```
+
+After `stop()`, the model can't be advanced anymore. You can still read its state and its data.
+
 ## Mesa 3.5.0
 ### Event scheduling and time advancement
 Mesa 3.5 introduces public methods for event scheduling and time advancement directly on `Model`, replacing the need for `Simulator` classes.

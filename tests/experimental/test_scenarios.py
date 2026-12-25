@@ -146,7 +146,7 @@ def test_scenario_fresh_instance_per_model():
     # Create second model with fresh scenario
     scenario2 = MyScenario(rng=43)
     model2 = Model(scenario=scenario2)
-    model2.running = False  # Not running yet
+    model2.stop()  # Not running anymore
 
     # Should not raise error - different scenario instances
     scenario2.counter = 5

@@ -58,7 +58,8 @@ class Model[A: Agent, S: Scenario](HasObservables):
         S: The scenario type used in this model
 
     Attributes:
-        running: A boolean indicating if the model should continue running.
+        running: A boolean indicating if the model should continue running. Setting it to
+            False is deprecated, call `stop()` instead.
         steps: the number of times `model.step()` has been called.
         time: the current simulation time. Automatically increments by 1.0
               with each step unless controlled by a discrete event simulator.
@@ -117,7 +118,8 @@ class Model[A: Agent, S: Scenario](HasObservables):
 
         """
         super().__init__(*args, **kwargs)
-        self.running: bool = True
+        self.running = True
+        self._stopped = False
         self.steps: int = 0
         self.time: float = 0.0
         self.agent_id_counter: int = 1
@@ -210,6 +212,11 @@ class Model[A: Agent, S: Scenario](HasObservables):
             until: The time to advance to
 
         """
+        if self._stopped:
+            raise RuntimeError(
+                "Cannot advance a stopped model. model.stop() ends the run for "
+                "good; create a new model to run again."
+            )
         if until < self.time:
             warnings.warn(
                 f"end time {until} is earlier than current time {self.time}",
@@ -227,6 +234,8 @@ class Model[A: Agent, S: Scenario](HasObservables):
             if event.time <= until:
                 self.time = float(event.time)
                 event.execute()
+                if self._stopped:
+                    return
             else:
                 self._event_list.add_event(event)
                 break
@@ -238,6 +247,40 @@ class Model[A: Agent, S: Scenario](HasObservables):
         self.steps += 1
         _mesa_logger.info(f"Step {self.steps} at time {self.time}")
         self._user_step()
+
+    # The value is kept in __dict__ under its own name, so stop() also works for a
+    # model class with ``running = True`` in its body, which replaces this property.
+    @property
+    def running(self) -> bool:
+        """Whether the model should continue running.
+
+        .. deprecated:: 3.6.0
+            Setting it to False. Use :meth:`stop` instead.
+        """
+        return self.__dict__["running"]
+
+    @running.setter
+    def running(self, value: bool) -> None:
+        if not value:
+            warnings.warn(
+                "Setting model.running to False is deprecated and will raise an error "
+                "in Mesa 4.0. Call model.stop() instead. "
+                "See: https://mesa.readthedocs.io/latest/migration_guide.html#model-running-and-model-run-model-replaced-by-stop",
+                FutureWarning,
+                stacklevel=2,
+            )
+        self.__dict__["running"] = value
+
+    def stop(self) -> None:
+        """End the run for good and leave the model readable.
+
+        A run that is active returns after the current event, and advancing the
+        model after that raises an error. Calling ``stop()`` again does nothing.
+
+        .. versionadded:: 3.6.0
+        """
+        self.__dict__["running"] = False
+        self._stopped = True
 
     @property
     def agents(self) -> _HardKeyAgentSet[A]:
