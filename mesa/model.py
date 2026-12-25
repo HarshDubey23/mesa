@@ -221,6 +221,31 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         self.data_registry = DataRegistry(model=self)
 
+    def __deepcopy__(self, memo: dict[int, Any]) -> Model:
+        """Copy the model, creating all agents before filling in their attributes.
+
+        Agents can refer to each other, directly or through a cell. ``deepcopy`` would
+        go from one agent into the next, and with a few hundred agents that exceeds the
+        recursion limit.
+        """
+
+        def new(obj):
+            memo[id(obj)] = object.__new__(type(obj))
+
+        def fill(obj):
+            state = obj.__reduce_ex__(4)[2]
+            copy._reconstruct(obj, memo, lambda: memo[id(obj)], (), state)
+
+        new(self)
+        # When the copy starts at an agent, that one is being filled in already
+        agents = [agent for agent in self._all_agents if id(agent) not in memo]
+        for agent in agents:
+            new(agent)
+        for agent in agents:
+            fill(agent)
+        fill(self)
+        return memo[id(self)]
+
     def __setstate__(self, state) -> None:
         """Restore the model in a copy, or from a pickle."""
         super().__setstate__(state)

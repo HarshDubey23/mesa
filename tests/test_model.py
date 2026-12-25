@@ -597,6 +597,44 @@ def test_time_advancing_handler_cannot_run_the_model(call):
     assert ran == [("first", 0.5), ("second", 0.7)]
 
 
+def test_deepcopy_with_many_agents_that_know_each_other():
+    """Following the agents one by one would exceed the recursion limit."""
+
+    class Mayor(Agent):
+        pass
+
+    class Citizen(Agent):
+        def move(self):
+            self.model.moved.append(self)
+
+    model = Model(rng=1)
+    model.moved = []
+    mayor = Mayor(model)
+    citizens = list(Citizen.create_agents(model, 1000))
+    mayor.first = citizens[0]
+    for citizen, neighbor in zip(citizens, citizens[1:] + citizens[:1], strict=True):
+        citizen.neighbor = neighbor
+    model.schedule_event(citizens[500].move, at=1)
+
+    new = copy.deepcopy(model)
+    new.run_until(1)
+
+    new_mayor, *new_citizens = new.agents
+    assert [a.unique_id for a in new.agents] == [a.unique_id for a in model.agents]
+    assert not set(new.agents) & set(model.agents)
+    assert all(agent.model is new for agent in new.agents)
+    assert new_mayor.first is new_citizens[0]
+    for i, citizen in enumerate(new_citizens):
+        assert citizen.neighbor is new_citizens[(i + 1) % 1000]
+    assert new.moved == [new_citizens[500]]
+    assert model.moved == []
+
+    # Copying one agent copies its model too, and that shouldn't copy the agent twice
+    new_mayor = copy.deepcopy(mayor)
+    assert new_mayor is new_mayor.model.agents[0]
+    assert len(new_mayor.model.agents) == 1001
+
+
 @pytest.mark.parametrize("method", ["deepcopy", "pickle"])
 def test_copy_made_while_time_advancing_is_not_locked(method):
     """Events can be scheduled in a copy that a TIME_ADVANCING handler made."""
