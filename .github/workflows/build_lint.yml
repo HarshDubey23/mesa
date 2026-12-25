@@ -26,7 +26,9 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ${{ matrix.os }}-latest
+    # Since 21 December 2026, about half of the macos-latest jobs (Apple silicon)
+    # get no runner. Intel runners are a separate pool.
+    runs-on: ${{ matrix.os == 'macos' && 'macos-26-intel' || format('{0}-latest', matrix.os) }}
     strategy:
       fail-fast: False
       matrix:
