@@ -620,6 +620,8 @@ class SQLRecorder(BaseRecorder):
 
     def _initialize_dataset_storage(self, dataset_name: str, state: Any) -> None:
         """Initialize SQL table metadata."""
+        if not self._finalizer.alive:
+            raise RuntimeError("can't record with a recorder that has been closed")
         if self.if_exists == "fail":
             exists = self.conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",

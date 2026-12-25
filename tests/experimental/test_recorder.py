@@ -2634,6 +2634,8 @@ def test_sql_recorder_model_continues_after_close(tmp_path):
 
     model.run_for(2)
     recorder.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        recorder.record(model.states["d"], name="later")
 
     model.x = 99
     model.run_for(2)
