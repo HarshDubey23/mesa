@@ -25,6 +25,7 @@ def test_agent_portrayal_style_defaults():
     assert style.alpha == 1.0
     assert style.edgecolors is None
     assert style.linewidths == 1.0
+    assert style.rotation == 0.0
 
 
 def test_agent_portrayal_style_custom_initialization():
