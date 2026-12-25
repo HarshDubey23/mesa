@@ -36,7 +36,13 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
-__all__ = ["Snapshot", "to_arrow_array", "to_arrow_schema", "to_arrow_type"]
+__all__ = [
+    "Snapshot",
+    "is_plain_value",
+    "to_arrow_array",
+    "to_arrow_schema",
+    "to_arrow_type",
+]
 
 Snapshot = pa.RecordBatch
 """A snapshot is a :class:`pyarrow.RecordBatch` with ``time`` as its first column."""
@@ -198,6 +204,22 @@ def to_arrow_array(values: Any, arrow_type: pa.DataType) -> pa.Array:
         # That also copies the numbers, of which Arrow can keep a view.
         return to_arrow_array(_array_from_python(values), arrow_type)
     return _cast(array, arrow_type)
+
+
+def is_plain_value(value: Any, arrow_type: pa.DataType) -> bool:
+    """Return whether a value surely fits a column of the given type as it is.
+
+    This is much faster than building an array to check a single value. If it
+    returns False, the value can still fit, and :func:`to_arrow_array` decides.
+    """
+    value_type = type(value)
+    if value_type is float:
+        return arrow_type == _PYTHON_TYPES[float]
+    if value_type is int:
+        return arrow_type == _PYTHON_TYPES[int] and -(2**63) <= value < 2**63
+    if value_type is str:  # other strings can have characters that Arrow refuses
+        return arrow_type == _PYTHON_TYPES[str] and value.isascii()
+    return value_type is bool and arrow_type == _PYTHON_TYPES[bool]
 
 
 def _decode(array: pa.Array) -> pa.Array:
