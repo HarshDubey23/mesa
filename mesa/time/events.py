@@ -66,19 +66,14 @@ def _track_owner(
 
 
 def _describe(function: Callable[..., Any]) -> str:
-    """Name a callback in a log message: its function, and the object it belongs to.
+    """Name a callback in a log message: its function, and its agent's id if any.
 
-    The object is only added if its class defines ``__str__``, as agents and actions
-    do. Only called once DEBUG is enabled, so building the name costs nothing otherwise.
+    Only called once DEBUG is enabled, so building the name costs nothing otherwise.
     """
     unwrapped, owner = get_owner(function)
     name = _name_of(unwrapped)
-    if type(owner).__str__ is object.__str__:
-        return name
-    try:
-        return f"{name} ({owner})"
-    except Exception:  # for example, a removed agent that shows its cell
-        return f"{name} ({type(owner).__name__})"
+    unique_id = getattr(owner, "unique_id", None)
+    return name if unique_id is None else f"{name} of agent {unique_id}"
 
 
 def _log_debug(message: str, time: float, *args: Any) -> None:
