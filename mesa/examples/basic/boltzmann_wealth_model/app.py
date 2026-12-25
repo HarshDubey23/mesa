@@ -54,5 +54,6 @@ page = ThreadedViz(
         LinePlot("gini"),
     ],
     model_params,
+    name="Boltzmann Wealth Model",
 )
 page  # noqa

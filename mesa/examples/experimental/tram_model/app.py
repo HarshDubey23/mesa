@@ -66,5 +66,6 @@ page = ThreadedViz(
         TrackPlot(),
     ],
     model_params,
+    name="Tram Route Model",
 )
 page  # noqa

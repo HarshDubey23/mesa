@@ -128,5 +128,6 @@ page = ThreadedViz(
         ResistantSusceptibleRatio(),
     ],
     model_params,
+    name="Virus Model",
 )
 page  # noqa

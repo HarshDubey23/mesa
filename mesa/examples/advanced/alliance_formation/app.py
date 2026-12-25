@@ -74,5 +74,6 @@ page = ThreadedViz(
     lambda **params: MultiLevelAllianceModel(scenario=AllianceScenario(**params)),
     [NetworkPlot()],
     model_params,
+    name="Alliance Formation Model",
 )
 page  # noqa

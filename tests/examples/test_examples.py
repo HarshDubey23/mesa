@@ -867,9 +867,15 @@ def test_sugarscape_trader_stops_at_grid_boundary():
 def test_app_runs_with_its_controls(app_module, changed):
     """The page's model starts from its controls, and gives every component its data."""
     from mesa.experimental.threaded_viz import ModelRun  # noqa: PLC0415
+    from mesa.visualization import CommandConsole  # noqa: PLC0415
     from mesa.visualization.solara_viz import split_model_params  # noqa: PLC0415
 
     make_model, components, params = importlib.import_module(app_module).page.args
+    components = [
+        component[0] if isinstance(component, tuple) else component
+        for component in components
+        if component is not CommandConsole
+    ]
     inputs, fixed = split_model_params(params)
     controls = {**fixed, **{k: v.get("value") for k, v in inputs.items()}, **changed}
     run = ModelRun(lambda: make_model(**controls), components)

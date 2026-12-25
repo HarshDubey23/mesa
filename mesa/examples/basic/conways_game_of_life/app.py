@@ -56,5 +56,6 @@ page = ThreadedViz(
     ConwaysGameOfLife,
     [SpaceView(agent_portrayal, post_process=post_process)],
     model_params,
+    name="Game of Life",
 )
 page  # noqa

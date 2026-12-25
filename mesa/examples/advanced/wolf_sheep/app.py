@@ -1,7 +1,7 @@
 from mesa.examples.advanced.wolf_sheep.agents import GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheep, WolfSheepScenario
 from mesa.experimental.threaded_viz import LinePlot, SpaceView, ThreadedViz
-from mesa.visualization import Slider
+from mesa.visualization import CommandConsole, Slider
 from mesa.visualization.components import AgentPortrayalStyle
 
 
@@ -78,7 +78,9 @@ page = ThreadedViz(
             colors=["tab:orange", "tab:cyan", "tab:green"],
             post_process=post_process_lines,
         ),
+        CommandConsole,
     ],
     model_params,
+    name="Wolf Sheep",
 )
 page  # noqa

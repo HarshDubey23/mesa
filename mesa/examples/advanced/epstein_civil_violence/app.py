@@ -78,5 +78,6 @@ page = ThreadedViz(
         ),
     ],
     model_params,
+    name="Epstein Civil Violence",
 )
 page  # noqa

@@ -49,5 +49,6 @@ page = ThreadedViz(
         AltairLinePlot("cooperating_agents"),
     ],
     model_params,
+    name="Spatial Prisoner's Dilemma",
 )
 page  # noqa B018

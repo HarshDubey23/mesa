@@ -65,10 +65,11 @@ page = ThreadedViz(
             backend="altair",
             post_process=post_process,
         ),
-        LinePlot("n_traders"),
-        LinePlot("price"),
+        (LinePlot("n_traders"), 1),
+        (LinePlot("price"), 1),
     ],
     model_params,
     play_interval=150,
+    name="Sugarscape {G1, M, T}",
 )
 page  # noqa

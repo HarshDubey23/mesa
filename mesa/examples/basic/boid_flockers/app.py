@@ -72,5 +72,6 @@ page = ThreadedViz(
     lambda **params: BoidFlockers(scenario=BoidsScenario(**params)),
     [SpaceView(boid_draw)],
     model_params,
+    name="Boid Flocking Model",
 )
 page  # noqa
