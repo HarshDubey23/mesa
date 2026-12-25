@@ -1004,6 +1004,59 @@ def test_command_console_uses_new_model_after_reset(monkeypatch):
     assert console.console.locals["x"] == 1
 
 
+def test_console_keeps_what_is_typed_while_the_page_is_drawn():
+    """Drawing the page doesn't put older text back in the field of the console."""
+    model = mesa.Model(rng=42)
+    draws = solara.reactive(0)
+    texts, threads = [], []
+
+    @solara.component
+    def Page():
+        solara.v.Html(tag="b", children=[f"Draw {draws.value}"])
+        # Solara only draws a component again when an argument changes
+        CommandConsole(model, additional_imports={"draw": draws.value})
+
+    def type_text(change):
+        # What is typed arrives in another thread, halfway through this draw
+        thread = threading.Thread(target=lambda: field.set_trait("v_model", "model"))
+        threads.append(thread)
+        thread.start()
+        while field.v_model != "model":
+            time.sleep(0.001)
+
+    _, rc = solara.render(Page(), handle_error=False)
+    field = rc.find(vw.TextField, id="console-input").widget
+    field.observe(lambda change: texts.append(change.new), "v_model")
+    rc.find(vw.Html, tag="b").widget.observe(type_text, "children")
+    try:
+        draws.value = 1
+        threads[0].join(timeout=10)
+        assert texts == ["model"]
+    finally:
+        rc.close()
+
+
+def test_console_field_after_enter_and_arrows():
+    """Enter runs the text and clears the field, the arrows go through the history."""
+    model = mesa.Model(rng=42)
+    _, rc = solara.render(CommandConsole(model), handle_error=False)
+    field = rc.find(vw.TextField, id="console-input").widget
+    try:
+        assert field.v_model == ""
+        field.v_model = "model.seen = model.time"
+        field.fire_event("keypress.enter")
+        assert model.seen == 0
+        assert field.v_model == ""
+
+        field.v_model = "model.ti"
+        field.fire_event("keyup.38")  # up arrow
+        assert field.v_model == "model.seen = model.time"
+        field.fire_event("keydown.40")  # down arrow
+        assert field.v_model == "model.ti"
+    finally:
+        rc.close()
+
+
 def test_console_manager_set_model_without_initial_locals():
     """set_model works when the console starts with no model or imports."""
     console = ConsoleManager()

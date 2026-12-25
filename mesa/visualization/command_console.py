@@ -414,20 +414,23 @@ def format_output_html(entry):
 @solara.component
 def ConsoleInput(on_submit, on_up, on_down):
     """A solara component for handling console input."""
-    input_text, set_input_text = solara.use_state("")
+    field = solara.use_ref(None)
 
-    def handle_submit(*ignore_args):
-        on_submit(input_text, set_input_text)
+    def set_input_text(text):
+        field.current.v_model = text
 
-    def handle_up(*ignore_args):
-        on_up(input_text, set_input_text)
+    def handle_submit(text):
+        on_submit(text, set_input_text)
 
-    def handle_down(*ignore_args):
+    def handle_up(text):
+        on_up(text, set_input_text)
+
+    def handle_down(text):
         on_down(set_input_text)
 
+    # No v_model here: each time the page is drawn, that would put the text from a
+    # moment ago back in the field, while the user is typing
     input_elem = solara.v.TextField(
-        v_model=input_text,
-        on_v_model=set_input_text,
         flat=True,
         hide_details=True,
         dense=True,
@@ -444,6 +447,12 @@ def ConsoleInput(on_submit, on_up, on_down):
             "autocomplete": "off",
         },
     )
+
+    def keep_field():
+        field.current = solara.get_widget(input_elem)
+        set_input_text("")  # without a text, the field doesn't send what is typed
+
+    solara.use_effect(keep_field, [])
 
     # Bind key events with the input element
     use_change(input_elem, handle_submit, update_events=["keypress.enter"])
