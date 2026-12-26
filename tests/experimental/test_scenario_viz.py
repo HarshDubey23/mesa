@@ -2,6 +2,7 @@
 
 import threading
 import time
+import warnings
 
 import ipyvuetify as vw
 import pandas as pd
@@ -17,6 +18,7 @@ from mesa.experimental.scenarios import (
     Scenario,
     run_scenarios,
 )
+from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 
 
 class HerdScenario(Scenario):
@@ -212,7 +214,58 @@ def test_a_changed_model_is_noticed(make_page, monkeypatch):
     page = make_page(store, CONFIG)
     page.show(0)
     page.click("▶")
-    page.wait_for("outcomes are different: herd")
+    page.wait_for(
+        "outcomes are different: herd. The model or its settings have changed"
+    )
+
+
+def test_a_failed_run_that_ends_now_is_noticed(make_page, monkeypatch):
+    """Without its error it isn't the run of the sweep either."""
+    with pytest.warns(UserWarning, match="failed"):
+        store = sweep({"n": [10], "limit": [12]})
+    monkeypatch.setattr(Herd, "chance", 0)
+    page = make_page(store, CONFIG)
+    page.show(0)
+    page.click("▶")
+    page.wait_for("without the error. The model or its settings have changed")
+
+
+@pytest.mark.parametrize(
+    ("limit", "problem"), [(12, "without the error"), (1000, "are different: herd")]
+)
+def test_a_component_that_changes_the_run_is_noticed(
+    make_page, monkeypatch, limit, problem
+):
+    """The model is still the same then, and the page says so."""
+
+    def connect(self, model):
+        def read():
+            model.chance = 0
+            return model.time, model.size
+
+        return read
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)  # the runs that fail
+        store = sweep({"n": [10], "limit": [limit]})
+    monkeypatch.setattr(Size, "connect", connect)
+    page = make_page(store, CONFIG)
+    page.show(0)
+    page.click("▶")
+    page.wait_for(f"{problem}. Without the page it still repeats")
+
+
+def test_a_run_that_could_not_be_stored_is_not_compared(make_page):
+    """Its model ran to the end, so there is no error to find."""
+    store = sweep({"n": [5]})
+    failure = FailureInfo(FailureOrigin.WRITING, "OSError", "disk full", "")
+    store.mark_failed(next(iter(store.succeeded())), failure)
+    page = make_page(store, CONFIG)
+    page.show(0)
+    page.click("▶")
+    wait_until(lambda: 8 in page.size.drawn)
+    assert len(page.alerts) == 1
+    assert "disk full" in page.alerts[0]
 
 
 def test_a_reset_run_is_not_compared(make_page):

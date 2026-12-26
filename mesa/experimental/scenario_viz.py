@@ -27,6 +27,7 @@ import pyarrow as pa
 import solara
 
 from mesa.experimental.scenarios import RunConfiguration, RunId, Store
+from mesa.experimental.scenarios.exceptions import FailureOrigin, RunStageException
 from mesa.experimental.scenarios.store import ID_COLUMNS, RunRecord, Status
 from mesa.experimental.threaded_viz import Component, ThreadedViz
 
@@ -44,8 +45,10 @@ def ScenarioViz(
 ):
     """Show a list of the runs in a store, and run the chosen one again.
 
-    The run is only the same as in the sweep if the model is. At the end, the page
-    therefore compares the outcomes with the stored ones, and says if they differ.
+    The run is only the same as in the sweep if the model is, and if looking at it
+    doesn't change it. At the end, the page therefore compares it with the stored run. If
+    they differ, it runs the model once more without the page, to say which of the two it
+    is.
 
     Args:
         store: the store with the runs, from ``run_scenarios`` or
@@ -68,7 +71,7 @@ def ScenarioViz(
     )
     shown, show = solara.use_state(None)
     # With its run, because a run can end after another one was chosen
-    checked, set_checked = solara.use_state((None, []))
+    checked, set_checked = solara.use_state((None, ""))
 
     if name:
         with solara.AppBar():
@@ -86,15 +89,38 @@ def ScenarioViz(
     run_id, record = runs[shown]
 
     def make_model():
-        set_checked((None, []))  # what was compared before a reset
+        set_checked((None, ""))  # what was compared before a reset
         return config.instantiate_model(record.scenario)
 
+    def find_problem(outcomes):
+        if record.status is Status.FAILED:
+            return "It ends without the error."
+        different = _find_differences(outcomes, store.retrieve_output(run_id))
+        return different and f"Its outcomes are different: {', '.join(different)}."
+
     def compare(model):
-        if record.status is Status.SUCCEEDED:
-            different = _find_differences(
-                config.extract_output(model), store.retrieve_output(run_id)
+        failure = record.failure
+        if record.status not in (Status.SUCCEEDED, Status.FAILED) or (
+            # The model did run to its end, only its outcomes couldn't be stored
+            failure is not None and failure.origin is FailureOrigin.WRITING
+        ):
+            return
+        problem = find_problem(config.extract_output(model))
+        if problem:
+            set_checked((shown, f"{problem} Running it without the page, to see why."))
+            try:
+                changed = find_problem(config(record.scenario))
+            except RunStageException as error:
+                # shortcut: a message with a memory address always differs, compare
+                # the time of the error once a store keeps it
+                changed = failure is None or str(error.__cause__) != failure.message
+            problem += (
+                " The model or its settings have changed."
+                if changed
+                else " Without the page it still repeats, so a component changes the "
+                "model by reading it."
             )
-            set_checked((shown, different))
+        set_checked((shown, problem))
 
     if record.failure is not None:
         solara.Error(
@@ -102,10 +128,7 @@ def ScenarioViz(
         )
     if checked[0] == shown:
         if checked[1]:
-            solara.Warning(
-                "This is not the run of the sweep. Its outcomes are different: "
-                f"{', '.join(checked[1])}. The model or its settings have changed."
-            )
+            solara.Warning(f"This is not the run of the sweep. {checked[1]}")
         else:
             solara.Success("The outcomes are the same as in the sweep.")
     ThreadedViz(
