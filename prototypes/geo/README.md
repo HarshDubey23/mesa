@@ -21,13 +21,17 @@ There is no geographic agent class, no agent creator, no reprojection and no map
 
 ## Try it
 
-The models read their data from a clone of [mesa-examples](https://github.com/mesa/mesa-examples) next to this repository, or from the path to its `gis` folder as an argument. `population.py` also needs rasterio.
+The models read their data from a clone of [mesa-examples](https://github.com/mesa/mesa-examples) next to this repository, or from the path to its `gis` folder as an argument. `population.py`, `rainfall.py` and `urban_growth.py` also need rasterio.
 
 ```bash
 pip install -e ".[rec,geo]" rasterio
 python prototypes/geo/sir.py
 python prototypes/geo/population.py
 python prototypes/geo/roads.py
+python prototypes/geo/schelling.py
+python prototypes/geo/schelling_points.py
+python prototypes/geo/rainfall.py
+python prototypes/geo/urban_growth.py
 solara run prototypes/geo/app.py
 ```
 
