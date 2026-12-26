@@ -14,7 +14,7 @@ from types import prepare_class
 from typing import Any, cast
 
 from mesa.agent import Agent
-from mesa.utils import _SerializableMethod
+from mesa.utils import _SerializableMethod, _WeakSerializableMethod
 
 
 def _unique_id_sort_key(entity: Agent) -> int:
@@ -216,6 +216,12 @@ class MetaAgent(Agent):
     def _remove_from_model(self) -> None:
         """Deregister this group without going through dissolve again."""
         super().remove()
+        # Its meta methods refer back to the group. Python would only free it when the
+        # garbage collector runs, and signals would still reach it until then.
+        attributes = vars(self)
+        for name, method in attributes.items():
+            if isinstance(method, _SerializableMethod) and method.__self__ is self:
+                attributes[name] = _WeakSerializableMethod(method.__func__, self)
 
     def remove(self) -> None:
         """Dissolve this group through the membership manager."""

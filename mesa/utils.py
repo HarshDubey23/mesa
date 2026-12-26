@@ -230,6 +230,23 @@ class _SerializableMethod:
         return memo[id(self)]
 
 
+class _WeakSerializableMethod(_SerializableMethod):
+    """A method that is stored on its own owner without keeping it alive."""
+
+    __slots__ = ("_owner",)
+
+    def __init__(self, function: Callable, owner: Any):
+        """Store the callable and a weak reference to its bound owner."""
+        self.__func__ = function
+        self._owner = ref(owner)
+
+    @property
+    def __self__(self):
+        if (owner := self._owner()) is None:
+            raise ReferenceError("the owner of this method no longer exists")
+        return owner
+
+
 def create_callable_reference(
     function: Callable[..., None],
     error_message: str = "function must be alive at Event creation.",

@@ -1,14 +1,17 @@
 """Tests for meta-agent creation, discovery helpers, and group reuse."""
 
 import copy
+import gc
 import pickle
 from threading import Lock
 
 import pytest
 
 from mesa import Agent, Model
+from mesa.agentset import AgentSet
 from mesa.discrete_space.cell_agent import CellAgent
 from mesa.discrete_space.grid import OrthogonalMooreGrid
+from mesa.experimental.mesa_signals import ObservableSignals
 from mesa.experimental.meta_agents import MetaAgents
 from mesa.experimental.meta_agents.meta_agent import extract_class
 
@@ -344,6 +347,56 @@ def _record_power(self):
     self.recorded_power = sum(
         agent.power for agent in self.model.meta_agents.members_of(self)
     )
+
+
+@pytest.mark.parametrize("remove", ["remove", "dissolve"])
+def test_removed_group_with_meta_methods_is_freed(setup_agents, remove):
+    """Nothing calls it anymore, also before the garbage collector runs."""
+    model, agents = setup_agents
+    calls = []
+
+    def on_time(team, message=None):
+        calls.append(team.name)
+
+    team = model.meta_agents.create("Team", agents, meta_methods={"on_time": on_time})
+    model.observe("time", ObservableSignals.CHANGED, team.on_time)
+    teams = AgentSet([team], random=model.random)
+    model.run_for(1)
+    assert calls == ["Team"]
+
+    gc.disable()
+    try:
+        if remove == "remove":
+            team.remove()
+        else:
+            model.meta_agents.dissolve(team)
+        team.on_time()
+        assert calls == ["Team"] * 2
+        del team
+        model.run_for(1)
+        assert calls == ["Team"] * 2
+        assert len(teams) == 0
+    finally:
+        gc.enable()
+
+
+def test_meta_method_of_a_removed_group_can_be_kept(setup_agents):
+    """It keeps the group alive, as a method of any other agent does."""
+    model, agents = setup_agents
+    team = model.meta_agents.create(
+        "Team", agents, meta_methods={"get_name": lambda team: team.name}
+    )
+    get_name = team.get_name
+    team.remove()
+    for copied in (team, copy.deepcopy(team)):
+        assert copied.get_name() == "Team"
+        assert copied.get_name.__self__ is copied
+    assert team.get_name == get_name
+    assert hash(team.get_name) == hash(get_name)
+
+    del team, copied
+    gc.collect()
+    assert get_name() == "Team"
 
 
 def test_pickle_preserves_alias_of_inherited_method(setup_agents):
