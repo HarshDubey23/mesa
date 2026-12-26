@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
+import sys
 import warnings
 from collections import defaultdict
 from functools import partial
@@ -79,6 +81,18 @@ def _to_json_native(value: Any) -> Any:
     return value
 
 
+def _get_own_annotations(cls: type) -> dict[str, Any]:
+    """Return the type hints in the body of cls, without those of its parents."""
+    if sys.version_info >= (3, 14):
+        import annotationlib  # noqa: PLC0415
+
+        # A name in a type hint may not exist, for example with TYPE_CHECKING
+        return annotationlib.get_annotations(
+            cls, format=annotationlib.Format.FORWARDREF
+        )
+    return dict(vars(cls).get("__annotations__", {}))
+
+
 class Scenario:
     """A Scenario class for defining model parameters and experiments.
 
@@ -95,6 +109,25 @@ class Scenario:
 
         scenario = MyScenario(rng=42, cop_vision=10)  # Override defaults
 
+    A subclass is a dataclass, so the rules for its parameters are those of a dataclass:
+
+    - A class-level attribute with a type hint is a parameter, and its value is the
+      default. Without a default, a value has to be given.
+    - An attribute without a type hint isn't a parameter, which gives a warning.
+      Mark a constant as ``ClassVar``, for example ``max_speed: ClassVar[int] = 5``.
+    - Use ``dataclasses.field(default_factory=list)`` for a default that can be
+      changed, such as a list, so that scenarios don't share it.
+    - ``__post_init__`` is called at the end of initialisation, to check values or to
+      set attributes that follow from them. It is also called for each replication.
+    - Any other parameter raises an error.
+
+    There are three differences. You don't add the ``@dataclass`` decorator, all
+    parameters are keyword-only, and a subclass can change an inherited default without
+    repeating the type hint. The type hints of a parent that isn't a ``Scenario`` count
+    too, but that parent can't be a dataclass itself, because it has its own ``__init__``.
+
+    ``Scenario`` itself, and a subclass without parameters, accept any parameter.
+
     Attributes:
         scenario_id: A unique identifier for this scenario, auto-generated starting from 0
         experiment_id: Identifies the design point (e.g., row in a QMC sample matrix)
@@ -103,13 +136,11 @@ class Scenario:
 
     Notes:
         All parameters are accessible via attribute access (scenario.param).
-        Class-level attributes in subclasses serve as default values.
         Scenario instances are frozen after initialisation; parameters cannot be modified.
         To create replications with derived seeds, use spawn_replications().
     """
 
     _ids: ClassVar[defaultdict] = defaultdict(partial(count, 0))
-    _scenario_defaults: ClassVar[dict[str, Any]] = {}
     __slots__ = (
         "__dict__",
         "_frozen",
@@ -123,17 +154,64 @@ class Scenario:
 
     @classmethod
     def __init_subclass__(cls):
-        """Called once when a subclass is created."""
-        defaults = {}
-        for base in reversed(cls.__mro__):
-            if base is Scenario or base is object:
-                continue
-            annotations = getattr(base, "__annotations__", {})
-            for key in annotations:
-                if hasattr(cls, key) and not key.startswith("_"):
-                    defaults[key] = getattr(cls, key)
+        """Make each subclass a dataclass."""
+        super().__init_subclass__()
+        cls._declare_inherited_parameters()
+        # Scenario keeps its own __init__, so this only collects the fields
+        dataclasses.dataclass(cls, init=False, repr=False, eq=False, kw_only=True)
+        cls._warn_for_ignored_attributes()
 
-        cls._scenario_defaults = defaults
+    @classmethod
+    def _declare_inherited_parameters(cls):
+        """Add the type hints that a dataclass needs, but doesn't look for itself.
+
+        A dataclass only uses the type hints in its own body, and the fields of parents
+        that are dataclasses. So it would ignore a new default without a type hint, and
+        the type hints of a parent that isn't a dataclass.
+        """
+        hints, defaults = {}, {}
+        for base in reversed(cls.__mro__[1:]):
+            if dataclasses.is_dataclass(base):
+                parameters = {f.name for f in dataclasses.fields(base)}
+                for name, field in base.__dataclass_fields__.items():
+                    hints[name] = field.type if name in parameters else ClassVar
+                    defaults[name] = field.default
+            elif base is not Scenario:
+                for name, hint in _get_own_annotations(base).items():
+                    hints[name] = hint
+                    defaults.pop(name, None)
+
+        annotations = _get_own_annotations(cls)
+        missing = {}
+        for name, hint in hints.items():
+            value = getattr(cls, name, dataclasses.MISSING)
+            if name in annotations or (name in defaults and value is defaults[name]):
+                continue
+            missing[name] = hint
+            if value is not dataclasses.MISSING:
+                setattr(cls, name, value)
+        if missing:
+            cls.__annotations__ = {**missing, **annotations}
+
+    @classmethod
+    def _warn_for_ignored_attributes(cls):
+        """Warn for attributes that look like a parameter, but aren't one."""
+        known = cls.__dataclass_fields__  # also has those marked as ClassVar
+        for name, value in vars(cls).items():
+            if (
+                name in known
+                or name.startswith("_")
+                or hasattr(type(value), "__get__")  # such as a method or a property
+                or isinstance(value, type)
+            ):
+                continue
+            warnings.warn(
+                f"{cls.__name__}.{name} has no type hint, so it isn't a parameter and "
+                f"it isn't saved. Use `{name}: {type(value).__name__} = ...` to make it "
+                f"a parameter, or `{name}: ClassVar = ...` if it is a constant.",
+                UserWarning,
+                stacklevel=3,
+            )
 
     @classmethod
     def _reset_counter(cls):
@@ -165,6 +243,8 @@ class Scenario:
 
         Raises:
             TypeError: If scenario_id or replication_id is not an integer, or is a boolean.
+            TypeError: If a subclass doesn't have one of the parameters, or if a
+                parameter without a default is missing.
         """
         # NumPy integers, e.g. from np.arange, can't be written as JSON
         if scenario_id is not None:
@@ -185,9 +265,71 @@ class Scenario:
         self.seed_sequence = self.rng.bit_generator.seed_seq
         self._generator_class = self.rng.bit_generator.__class__.__name__
 
-        self.__dict__.update(self._scenario_defaults)
-        self.__dict__.update(kwargs)
+        self.__dict__.update(self._fill_parameters(kwargs))
+        if hasattr(self, "__post_init__"):
+            self.__post_init__()
         self._frozen = True
+
+    @classmethod
+    def _get_fields(cls) -> tuple[dataclasses.Field, ...]:
+        """Return the declared parameters, which are none for a plain Scenario."""
+        return dataclasses.fields(cls) if dataclasses.is_dataclass(cls) else ()
+
+    def _fill_parameters(self, given: dict[str, Any]) -> dict[str, Any]:
+        """Check the parameters that were given and add the defaults of the others."""
+        fields = self._get_fields()
+        if not fields:
+            return given
+
+        name = type(self).__name__
+        accepted = [f.name for f in fields if f.init]
+        if unknown := [key for key in given if key not in accepted]:
+            raise TypeError(
+                f"{name} has no parameter {', '.join(map(repr, unknown))}. "
+                f"Its parameters are {', '.join(map(repr, accepted))}."
+            )
+
+        parameters, missing = {}, []
+        for f in fields:
+            if f.name in given:
+                parameters[f.name] = given[f.name]
+            elif f.default is not dataclasses.MISSING:
+                parameters[f.name] = f.default
+            elif f.default_factory is not dataclasses.MISSING:
+                parameters[f.name] = f.default_factory()
+            elif f.init:
+                missing.append(f.name)
+        if missing:
+            raise TypeError(
+                f"{name} needs a value for {', '.join(map(repr, missing))}."
+            )
+        return parameters
+
+    @classmethod
+    def _create_from(cls, parameters: dict[str, Any], **kwargs) -> Scenario:
+        """Create a scenario with the parameters of another one.
+
+        These can have names that ``__init__`` doesn't accept, for example attributes
+        that were set by ``__post_init__``, or a parameter that the class had when the
+        scenario was saved. Those are kept, unless ``__post_init__`` sets them again.
+        """
+        fields = cls._get_fields()
+        accepted = {f.name for f in fields if f.init} if fields else set(parameters)
+        scenario = cls(
+            **{k: v for k, v in parameters.items() if k in accepted}, **kwargs
+        )
+        for name, value in parameters.items():
+            scenario.__dict__.setdefault(name, value)
+        return scenario
+
+    def __repr__(self) -> str:
+        """Return the class, the ids and the parameters, much like a dataclass."""
+        ids = {
+            "scenario_id": self.scenario_id,
+            "replication_id": self.replication_id,
+        }
+        values = ", ".join(f"{k}={v!r}" for k, v in {**ids, **self.__dict__}.items())
+        return f"{type(self).__name__}({values})"
 
     def __setattr__(self, name: str, value: object) -> None:
         """Prevent any modification after initialisation."""
@@ -358,13 +500,13 @@ class Scenario:
         if "generator_state" in rng:
             bit_generator.state = rng["generator_state"]
 
-        scenario = cls(
+        scenario = cls._create_from(
+            data["parameters"],
             # a Generator is passed through as it is, so the bit generator
             # class is kept rather than replaced by PCG64
             rng=np.random.Generator(bit_generator),
             scenario_id=data["scenario_id"],
             replication_id=data["replication_id"],
-            **data["parameters"],
         )
         object.__setattr__(
             scenario, "_replications_spawned", data["replications_spawned"]
@@ -400,11 +542,11 @@ class Scenario:
             )
         start = self._replications_spawned
         replications = [
-            self.__class__(
+            self._create_from(
+                self.__dict__,
                 rng=np.random.Generator(bit_generator(seed)),
                 scenario_id=self.scenario_id,
                 replication_id=i,
-                **self.__dict__,
             )
             for i, seed in enumerate(child_seeds, start=start)
         ]

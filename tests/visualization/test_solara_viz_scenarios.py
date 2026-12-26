@@ -216,6 +216,12 @@ def test_reset_preserves_existing_scenario_parameters(model_parameters, expected
         rc.close()
 
 
+class PopulationScenario(Scenario):
+    """A scenario that declares its population."""
+
+    population: int = 100
+
+
 class PopulationModel(mesa.Model):
     """A population model configured through a scenario."""
 
@@ -225,9 +231,9 @@ class PopulationModel(mesa.Model):
         mesa.Agent.create_agents(self, scenario.population)
 
 
-@pytest.mark.parametrize("scenario_class", [Scenario, MyScenario])
+@pytest.mark.parametrize("scenario_class", [Scenario, PopulationScenario])
 def test_dynamic_scenario_parameter_validation(scenario_class):
-    """Accept parameters supplied directly to a scenario instance."""
+    """Accept the parameters of a scenario, declared or not."""
     model = PopulationModel(scenario=scenario_class(rng=42, population=50))
 
     _check_model_params(
@@ -236,9 +242,9 @@ def test_dynamic_scenario_parameter_validation(scenario_class):
     )
 
 
-@pytest.mark.parametrize("scenario_class", [Scenario, MyScenario])
+@pytest.mark.parametrize("scenario_class", [Scenario, PopulationScenario])
 def test_reset_with_dynamic_scenario_parameters(scenario_class):
-    """Route instance-defined scenario parameters correctly on reset."""
+    """Route the parameters of a scenario, declared or not, correctly on reset."""
     model = solara.reactive(
         PopulationModel(scenario=scenario_class(rng=42, population=50))
     )
@@ -394,3 +400,26 @@ def test_reset_with_explicit_rng_and_custom_scenario():
     assert isinstance(reset_model.scenario, CustomScenario)
     assert reset_model.scenario.n == 9
     assert reset_model.scenario.seed_sequence.entropy == 7
+
+
+def test_reset_computes_derived_attributes_again():
+    """An attribute from __post_init__ follows the new parameters after a reset."""
+
+    class AreaScenario(Scenario):
+        size: int = 10
+
+        def __post_init__(self):
+            self.area = self.size**2
+
+    class AreaModel(mesa.Model):
+        def __init__(self, scenario):
+            super().__init__(scenario=scenario)
+
+    kwargs = _build_model_init_kwargs(
+        AreaModel(scenario=AreaScenario(rng=42)),
+        {"size": 20, "rng": 1},
+        add_scenario_when_empty=False,
+        require_model_accepts_scenario=False,
+    )
+
+    assert kwargs["scenario"].area == 400

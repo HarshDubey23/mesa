@@ -1,8 +1,11 @@
 """Tests for the Scenario class and the rescale_samples utility."""
 
 import copy
+import dataclasses
+import functools
 import json
 import pickle
+from typing import ClassVar
 
 import numpy as np
 import pandas as pd
@@ -788,19 +791,196 @@ def test_scenario_defaults_follow_mro():
     assert CombinedScenario(rng=42).speed == 2.0
 
 
-def test_scenario_defaults_exclude_private_and_undefined_attributes():
-    """Only collect public parameters with defined defaults."""
+def test_scenario_is_a_dataclass():
+    """The type hints of a subclass declare its parameters."""
 
-    class BaseScenario(Scenario):
+    class City(Scenario):
+        people: int
+        tax: float = 0.2
+        max_tax: ClassVar[float] = 1.0
+
+    scenario = City(rng=42, people=10)
+
+    assert dataclasses.is_dataclass(City)
+    assert [f.name for f in dataclasses.fields(City)] == ["people", "tax"]
+    assert dict(scenario) == {"people": 10, "tax": 0.2}
+    assert scenario.max_tax == 1.0
+    assert scenario.to_dict()["parameters"] == {"people": 10, "tax": 0.2}
+
+
+def test_scenario_missing_parameter():
+    """A parameter without a default has to be given."""
+
+    class City(Scenario):
+        people: int
+        size: int
+        tax: float = 0.2
+
+    with pytest.raises(TypeError, match=r"City needs a value for 'people', 'size'"):
+        City(rng=42)
+
+
+def test_scenario_unknown_parameter():
+    """A subclass with parameters doesn't accept others, a plain Scenario does."""
+
+    class City(Scenario):
+        people: int = 10
+        tax: float = 0.2
+
+    class Empty(Scenario):
+        pass
+
+    with pytest.raises(
+        TypeError, match=r"no parameter 'peple'. Its parameters are 'people', 'tax'"
+    ):
+        City(rng=42, peple=20)
+    with pytest.raises(TypeError, match=r"no parameter 'note'"):
+        City.from_dataframe(pd.DataFrame({"people": [1], "note": ["x"]}))
+
+    assert dict(Scenario(rng=42, density=0.8)) == {"density": 0.8}
+    assert dict(Empty(rng=42, density=0.8)) == {"density": 0.8}
+
+
+def test_scenario_default_that_can_change():
+    """Scenarios don't share a list, so it needs a default_factory."""
+
+    class City(Scenario):
+        roads: list = dataclasses.field(default_factory=list)
+
+    first, second = City(rng=42), City(rng=42)
+    first.roads.append("A1")
+    assert second.roads == []
+
+    with pytest.raises(ValueError, match="use default_factory"):
+
+        class Village(Scenario):
+            roads: list = []  # noqa: RUF012
+
+
+def test_scenario_post_init():
+    """It can check values and add attributes, which copies keep or compute again."""
+
+    class City(Scenario):
+        size: int = 10
+        area: int = dataclasses.field(init=False)
+
+        def __post_init__(self):
+            if self.size < 1:
+                raise ValueError("size must be positive")
+            self.area = self.size**2
+            self.label = f"city of {self.size}"
+
+    scenario = City(rng=42, size=3)
+    expected = {"size": 3, "area": 9, "label": "city of 3"}
+    copies = [
+        scenario,
+        copy.deepcopy(scenario),
+        City.from_dict(scenario.to_dict()),
+        *scenario.spawn_replications(2),
+    ]
+    for item in copies:
+        assert dict(item) == expected
+
+    with pytest.raises(ValueError, match="size must be positive"):
+        City(rng=42, size=0)
+    with pytest.raises(TypeError, match="no parameter 'area'"):
+        City(rng=42, area=5)
+    with pytest.raises(TypeError, match="frozen"):
+        scenario.area = 5
+
+
+def test_scenario_loads_a_removed_parameter():
+    """A saved scenario keeps a value that its class doesn't declare anymore."""
+
+    class City(Scenario):
+        people: int = 10
+
+    data = City(rng=42, people=20).to_dict()
+    data["parameters"]["removed"] = 1
+
+    restored = City.from_dict(data)
+    assert dict(restored) == {"people": 20, "removed": 1}
+    assert dict(restored.spawn_replications(1)[0]) == {"people": 20, "removed": 1}
+
+
+def test_scenario_new_default_without_type_hint():
+    """An inherited parameter or constant can get another value without a type hint."""
+
+    class Base(Scenario):
         speed: float = 1.0
-        _internal: int = 10
-        undefined: float
+        roads: list = dataclasses.field(default_factory=list)
+        limit: ClassVar[int] = 5
 
-    class FastScenario(BaseScenario):
+    class Fast(Base):
+        speed = 5.0
+        limit = 6
+
+    class Slow(Base):
+        """Doesn't change anything."""
+
+    class Both(Slow, Fast):
+        """Inherits Base through two parents, so Fast.speed counts, as in Python."""
+
+    for scenario_class in (Fast, Both):
+        scenario = scenario_class(rng=42)
+        assert dict(scenario) == {"speed": 5.0, "roads": []}
+        assert dataclasses.fields(scenario_class)[0].default == 5.0
+        assert scenario.limit == 6
+
+
+def test_scenario_warns_for_attributes_that_are_no_parameters():
+    """It is an easy mistake to forget the type hint, and the value isn't saved."""
+    with pytest.warns(UserWarning, match=r"City.tax has no type hint.*tax: float") as w:
+
+        class City(Scenario):
+            people: int = 10
+            tax = 0.2
+            limit: ClassVar[int] = 5
+            _note = "private"
+
+            class Zone:
+                """A nested class."""
+
+            def method(self):
+                """Do nothing."""
+
+            @functools.cached_property
+            def double(self):
+                return 2 * self.people
+
+    assert len(w) == 1
+    assert w[0].filename == __file__
+    assert dict(City(rng=42)) == {"people": 10}
+    assert City(rng=42).double == 20
+
+
+def test_scenario_with_a_parent_that_is_no_scenario():
+    """Its type hints declare parameters as well."""
+
+    class Moving:
+        speed: float = 1.0
+        limit: ClassVar[int] = 5
+        size: int
+
+    class City(Moving, Scenario):
+        people: int = 10
+
+    class Fast(City):
         speed = 5.0
 
-    scenario = FastScenario(rng=42)
+    assert dict(City(rng=42, size=1)) == {"speed": 1.0, "size": 1, "people": 10}
+    assert dict(Fast(rng=42, size=1)) == {"speed": 5.0, "size": 1, "people": 10}
+    with pytest.raises(TypeError, match="needs a value for 'size'"):
+        City(rng=42)
 
-    assert dict(scenario) == {"speed": 5.0}
-    assert "_internal" not in dict(scenario)
-    assert "undefined" not in dict(scenario)
+
+def test_scenario_repr():
+    """It shows the ids and the parameters."""
+
+    class City(Scenario):
+        people: int = 10
+
+    assert (
+        repr(City(rng=42, scenario_id=3))
+        == "City(scenario_id=3, replication_id=-1, people=10)"
+    )
