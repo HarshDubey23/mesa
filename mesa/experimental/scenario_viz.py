@@ -83,6 +83,10 @@ def ScenarioViz(
 
     run_id, record = runs[shown]
 
+    def make_model():
+        set_checked((None, []))  # what was compared before a reset
+        return config.instantiate_model(record.scenario)
+
     def compare(model):
         if record.status is Status.SUCCEEDED:
             different = _find_differences(
@@ -103,7 +107,7 @@ def ScenarioViz(
         else:
             solara.Success("The outcomes are the same as in the sweep.")
     ThreadedViz(
-        lambda: config.instantiate_model(record.scenario),
+        make_model,
         components,
         play_interval=play_interval,
         steps_back=steps_back,

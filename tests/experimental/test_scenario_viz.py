@@ -217,6 +217,18 @@ def test_a_reset_run_is_not_compared(make_page):
     page.wait_for("same as in the sweep")
 
 
+def test_a_reset_removes_the_result_of_the_run_before(make_page):
+    """The new run hasn't ended yet, so nothing is known about it."""
+    page = make_page(sweep({"n": [5]}), CONFIG)
+    page.show(0)
+    page.click("End")
+    page.wait_for("same as in the sweep")
+    page.click("Reset")
+    wait_until(lambda: not page.alerts)
+    page.click("End")
+    page.wait_for("same as in the sweep")
+
+
 def test_another_run_ends_the_one_before(make_page):
     """Its thread ends, and it isn't compared."""
     page = make_page(sweep({"n": [5]}), CONFIG)
