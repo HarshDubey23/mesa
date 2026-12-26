@@ -11,7 +11,8 @@ while events at that time still have to run.
 When the queue is full, the model waits. Pausing therefore only means that Solara
 stops taking entries, and a single step means that it takes one. There is an entry at
 the start and after each time unit, and one for each time in between at which something
-happened.
+happened. A model with many events can have thousands of those. With a
+``render_interval`` there are fewer: one for each multiple of it, and one at the end.
 
 Stepping back shows an entry that was shown before. The model doesn't go back with it.
 Going forward again first shows the entries that were kept, and then takes new ones.
@@ -66,7 +67,7 @@ import solara
 from matplotlib.figure import Figure
 
 from mesa.discrete_space import Network, VoronoiGrid
-from mesa.experimental.data_collection import ModelState
+from mesa.experimental.data_collection import ModelState, RecordingPolicy
 from mesa.experimental.data_collection.baserecorder import _concat_snapshots
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.model import Model
@@ -284,6 +285,7 @@ class ModelRun:
         steps_back: int = 100,
         run_model: Callable[[Model], Any] | None = None,
         on_end: Callable[[Model], Any] | None = None,
+        render_interval: float | None = None,
     ):
         """Prepare a run. Nothing happens until ``start``.
 
@@ -297,6 +299,8 @@ class ModelRun:
                 it stops itself.
             on_end: called on the model thread once ``run_model`` is done, but not
                 after an error or if the run was closed before that.
+            render_interval: the model time between two entries, or None for an entry
+                at each time.
         """
         if queue_size < 0:
             raise ValueError(f"queue_size can't be negative, got {queue_size}")
@@ -308,6 +312,9 @@ class ModelRun:
         self._queue_size = queue_size
         self._run_model = run_model or _run_until_stopped
         self._on_end = on_end
+        self._policy = None
+        if render_interval is not None:
+            self._policy = RecordingPolicy(render_interval, repeat_unchanged=False)
         self._times: collections.deque[float] = collections.deque(maxlen=steps_back + 1)
         self._history = [
             collections.deque(maxlen=c.window and c.window + steps_back)
@@ -331,7 +338,7 @@ class ModelRun:
         return self.close
 
     def close(self) -> None:
-        """Stop the model at the next entry, which ends its thread."""
+        """Stop the model before its time moves on, which ends its thread."""
         with self._changed:
             self._closed = True
             self._queue.clear()
@@ -365,12 +372,16 @@ class ModelRun:
             model = self._make_model()
             takes += [component.connect(model) for component in self._components]
 
-            def put_entry(signal=None):
+            def put_entry(signal):
                 # A copy of the model has these handlers too, and isn't shown
-                if signal is not None and signal.owner is not model:
+                if signal.owner is not model:
                     return
-                self._put(model.time, get_parts())
-                self._wait(self._has_room, model, get_parts)
+                new_time = signal.additional_kwargs["new_time"]
+                if self._policy is None or self._policy.find_due_times(
+                    None, model.time, new_time
+                ):
+                    self._put(model.time, get_parts())
+                    self._wait(self._has_room, model, get_parts)
                 if self._closed:
                     model.stop()
 
@@ -573,6 +584,7 @@ def ThreadedViz(
     name: str | None = None,
     run_model: Callable[[Model], Any] | None = None,
     on_end: Callable[[Model], Any] | None = None,
+    render_interval: float | None = None,
 ):
     """Show a model that runs on its own thread.
 
@@ -602,6 +614,9 @@ def ThreadedViz(
             has a button to go to the end without drawing each entry before it.
         on_end: called with the model once ``run_model`` is done, on the model thread.
             Not after an error or a reset.
+        render_interval: the model time between two entries. By default each time at
+            which something happened is shown, which is slow for a model with many
+            events. After an error, the last entry can be up to this much older.
     """
     has_console = CommandConsole in components
     if queue_size is None:
@@ -630,6 +645,7 @@ def ThreadedViz(
             steps_back,
             run_model,
             on_end,
+            render_interval,
         ),
         [resets],
     )

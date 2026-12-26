@@ -40,6 +40,7 @@ def ScenarioViz(
     play_interval: int = 100,
     steps_back: int = 100,
     name: str | None = None,
+    render_interval: float | None = None,
 ):
     """Show a list of the runs in a store, and run the chosen one again.
 
@@ -56,6 +57,7 @@ def ScenarioViz(
             next, in milliseconds.
         steps_back: how many entries the page can go back.
         name: the title of the page.
+        render_interval: the model time between two entries, as for ``ThreadedViz``.
     """
     # Failed runs first, they are the ones to look for in a large sweep
     runs = solara.use_memo(
@@ -113,6 +115,7 @@ def ScenarioViz(
         steps_back=steps_back,
         run_model=config.run_model,
         on_end=compare,
+        render_interval=render_interval,
     ).key(shown)
 
 

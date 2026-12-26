@@ -82,10 +82,10 @@ def wait_until(condition, timeout=30):
 class Page:
     """A rendered ScenarioViz."""
 
-    def __init__(self, store, config):
+    def __init__(self, store, config, **kwargs):
         """Render the page, with nothing shown yet."""
         self.size = Size()
-        page = ScenarioViz(store, config, [self.size], play_interval=1)
+        page = ScenarioViz(store, config, [self.size], play_interval=1, **kwargs)
         _, self.rc = solara.render(page, handle_error=False)
 
     def show(self, row):
@@ -124,8 +124,8 @@ def make_page():
     """Render pages that are closed with the test."""
     pages = []
 
-    def _make(*args):
-        pages.append(Page(*args))
+    def _make(*args, **kwargs):
+        pages.append(Page(*args, **kwargs))
         return pages[-1]
 
     yield _make
@@ -193,6 +193,16 @@ def test_going_to_the_end_skips_the_drawing(make_page):
     assert len(page.size.drawn) <= 4
     page.click("Back")
     wait_until(lambda: 7 in page.size.drawn)
+
+
+def test_render_interval_shows_fewer_times_of_the_same_run(make_page):
+    """The run is still the one of the sweep, only fewer of its times are drawn."""
+    page = make_page(sweep({"n": [5]}), CONFIG, render_interval=3)
+    page.show(0)
+    page.click("▶")
+    page.wait_for("same as in the sweep")
+    wait_until(lambda: 8 in page.size.drawn)
+    assert list(page.size.drawn) == [0, 3, 6, 8]
 
 
 def test_a_changed_model_is_noticed(make_page, monkeypatch):

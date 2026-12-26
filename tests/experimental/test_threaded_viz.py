@@ -165,6 +165,49 @@ def test_an_event_driven_model_has_an_entry_for_each_time(start):
     assert shown == {0: 0, 0.75: 1, 1: 1, 1.5: 2, 2: 2, 2.25: 3, 2.5: 3}
 
 
+@pytest.mark.parametrize(
+    "render_interval, expected",
+    [
+        (1, {0: 0, 1: 1, 2: 2, 2.5: 3}),
+        # Nothing happens at 0.8, 1.6 and 2.4, so the state is the one from before
+        (0.8, {0: 0, 0.75: 1, 1.5: 2, 2.25: 3, 2.5: 3}),
+        (100, {0: 0, 2.5: 3}),
+    ],
+)
+def test_render_interval_limits_the_entries(start, render_interval, expected):
+    """An entry has the state at a multiple of it, and the end is always shown."""
+    run = start(
+        Arrivals,
+        [LinePlot("waiting")],
+        run_model=lambda model: model.run_until(10),
+        render_interval=render_interval,
+    )
+    take_all(run)
+    [plot] = run.get_history()
+    shown = {batch["time"][0].as_py(): batch["waiting"][0].as_py() for batch in plot}
+    assert shown == expected
+
+
+def test_a_closed_run_stops_before_the_next_entry():
+    """A reset doesn't wait for a model that shows few of its times."""
+    arrived = []
+
+    class Endless(Arrivals):
+        def arrive(self):
+            """Close the run at the second arrival."""
+            super().arrive()
+            arrived.append(self.time)
+            if len(arrived) == 2:
+                run.close()
+
+    run = ModelRun(
+        Endless, [], run_model=lambda model: model.run_until(10), render_interval=100
+    )
+    run.start()
+    wait_until(lambda: run._ended)
+    assert arrived == [0.75, 1.5]
+
+
 def test_a_later_entry_for_the_same_time_replaces_the_first(start):
     """A handler that stops the model gives a second entry for the last time."""
 
@@ -596,6 +639,12 @@ def test_steps_back_can_not_be_negative():
     """Without room for the entry that is shown, nothing could be drawn."""
     with pytest.raises(ValueError, match="steps_back can't be negative, got -1"):
         ModelRun(Walkers, [], steps_back=-1)
+
+
+def test_render_interval_has_to_be_positive():
+    """Without one, each time is shown."""
+    with pytest.raises(ValueError, match="interval must be > 0"):
+        ModelRun(Walkers, [], render_interval=0)
 
 
 def test_queue_size_can_not_be_negative():
