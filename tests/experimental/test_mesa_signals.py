@@ -2773,6 +2773,77 @@ def test_handler_removes_agent_and_pickles_the_model():
     assert restored.agents.get("profit") == [-1]
 
 
+def test_computed_property_checks_values_in_the_order_of_reading():
+    """A value that isn't needed anymore isn't computed, so it can't fail either."""
+    calls = []
+
+    class Firm(HasEmitters):
+        budget = Observable()
+        staff = Observable()
+
+        @computed_property
+        def pay(self):
+            calls.append("pay")
+            return self.budget / self.staff
+
+    class Worker(HasEmitters):
+        employed = Observable()
+
+        @computed_property
+        def wage(self):
+            if firm.budget > 0 and self.employed:
+                return firm.pay
+            return 0
+
+    firm, worker = Firm(), Worker()
+    firm.budget, firm.staff, worker.employed = 100, 1, True
+    assert worker.wage == 100
+
+    calls.clear()
+    worker.employed = False
+    firm.staff = 0
+    assert worker.wage == 0
+    assert calls == []
+
+    worker.employed = True
+    for _ in range(2):
+        with pytest.raises(ZeroDivisionError):
+            _ = worker.wage
+    firm.staff = 2
+    assert worker.wage == 50
+
+
+def test_computed_property_only_depends_on_what_it_reads():
+    """Not on what those values depend on, also if they were checked while it ran."""
+    calls = []
+
+    class Firm(HasEmitters):
+        budget = Observable()
+        size = Observable()
+
+        @computed_property
+        def rich(self):
+            return self.budget > 50
+
+        @computed_property
+        def plan(self):
+            calls.append("plan")
+            return self.size, self.rich
+
+    firm = Firm()
+    firm.budget, firm.size = 100, 1
+    assert firm.plan == (1, True)
+    firm.size, firm.budget = 2, 200
+    assert firm.plan == (2, True)
+
+    calls.clear()
+    firm.budget = 300
+    assert firm.plan == (2, True)
+    assert calls == []
+    firm.budget = 0
+    assert firm.plan == (2, False)
+
+
 def test_computed_property_dirty_check_with_unchanged_parents_skips_recompute():
     """A dirty computed property whose parents are unchanged is not recomputed."""
     calls = []
