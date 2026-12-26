@@ -633,8 +633,9 @@ class JSONRecorder(_FileRecorder):
 
     A file holds a list of rows, each with its ``time``, such as
     ``{"time": 0.0, "unique_id": 1, "wealth": 5}``. Missing values are ``null``.
-    ``pd.read_json(path)`` gives the same values as :meth:`Dataset.to_pandas`, but
-    pandas chooses the types of the columns itself.
+    ``pd.read_json(path, dtype=False, convert_dates=False, precise_float=True)`` gives
+    the same values as :meth:`Dataset.to_pandas`. Without these arguments, pandas turns
+    a text such as ``"01102"`` into a number and rounds some floats.
 
     ``record`` creates the file, and raises if there is already one, so give every run
     its own ``output_dir``. Rows are written in batches. After the run, call
