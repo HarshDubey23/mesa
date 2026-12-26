@@ -524,6 +524,8 @@ def _run(
     """
     writer = store.writer()
     failures: list[FailureInfo] = []
+    # An InMemoryStore can also hold runs of an earlier sweep that are still pending
+    run_ids = {RunId(s.scenario_id, s.replication_id) for s in scenarios}
 
     def _bar(iterable):
         if not progress:
@@ -584,7 +586,7 @@ def _run(
                 for future, scenario in futures.items()
                 if future.cancelled()
             }
-            for run_id in store.pending().keys() - canceled:
+            for run_id in (store.pending().keys() & run_ids) - canceled:
                 store.mark_aborted(run_id, failure)
                 failures.append(failure)
         finally:
@@ -595,9 +597,8 @@ def _run(
 
     n_failed = sum(f.origin is not FailureOrigin.ABORTED for f in failures)
     if n_failed > allowed:
-        raise TooManyFailuresException(
-            n_failed, len(scenarios), len(store.pending()), failures[0]
-        )
+        n_pending = len(store.pending().keys() & run_ids)
+        raise TooManyFailuresException(n_failed, len(scenarios), n_pending, failures[0])
 
     if failures:
         first = failures[0]

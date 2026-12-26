@@ -480,6 +480,33 @@ def test_pool_that_breaks_while_submitting_aborts_the_runs():
     assert len(store.aborted()) == 6
 
 
+def test_pending_runs_of_an_earlier_sweep_are_not_counted():
+    """A sweep only aborts and counts its own runs if its store holds others too."""
+    store = InMemoryStore()
+    config = RunConfiguration(_DummyModel, until=3, data_recorder_attr_name="missing")
+
+    def sweep(n, **kwargs):
+        scenarios = [Scenario(x=i) for i in range(n)]
+        return run_scenarios(scenarios, config, store=store, progress=False, **kwargs)
+
+    with pytest.raises(TooManyFailuresException):
+        sweep(6, max_failures=0)
+    earlier = store.pending().keys()
+    assert len(earlier) == 5
+
+    with pytest.raises(TooManyFailuresException) as exc_info:
+        sweep(3, max_failures=0)
+    assert exc_info.value.n_pending == 2
+
+    with (
+        _FailingSubmit(BrokenExecutor("worker died")) as ex,
+        pytest.warns(UserWarning, match="4 of 4 runs did not succeed"),
+    ):
+        sweep(4, executor=ex)
+    assert len(store.aborted()) == 4
+    assert earlier <= store.pending().keys()
+
+
 def test_max_failures_keeps_canceled_runs_pending_when_the_pool_breaks():
     """Only the runs that had started are aborted if the pool breaks after the stop."""
 
