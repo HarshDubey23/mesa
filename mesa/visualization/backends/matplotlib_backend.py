@@ -347,6 +347,9 @@ class MatplotlibBackend(AbstractRenderer):
 
         loc = arguments.pop("loc")
         loc_x, loc_y = loc[:, 0], loc[:, 1]
+        # Matplotlib only does this for the markers of a scatter plot, not for images
+        self.ax.update_datalim(loc)
+        self.ax.autoscale_view()
         marker = arguments.pop("marker")
         zorder = arguments.pop("zorder")
         malpha = arguments["alpha"]
