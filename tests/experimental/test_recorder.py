@@ -2592,3 +2592,22 @@ def test_failed_write_leaves_the_file_and_the_rows(recorder_cls, tmp_path, monke
 
     model.recorder.close()
     assert _read_output(tmp_path) == [1, 1, 2]
+
+
+def test_parquet_file_that_is_being_read(tmp_path, monkeypatch):
+    """Windows can't replace a file while another program reads it, so try again."""
+    model = _Run(ParquetRecorder, tmp_path, 1)
+    model.recorder.buffer_size = 1
+    replace, failed = os.replace, []
+
+    def fail_twice(source, target):
+        if len(failed) < 2:
+            failed.append(target)
+            raise PermissionError("Access is denied")
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", fail_twice)
+    model.run_for(2)
+    assert len(failed) == 2
+    model.recorder.close()
+    assert _read_output(tmp_path) == [1, 1]

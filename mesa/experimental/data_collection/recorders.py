@@ -23,6 +23,7 @@ import json
 import os
 import pathlib
 import sqlite3
+import time
 import uuid
 import weakref
 from abc import ABC, abstractmethod
@@ -305,11 +306,21 @@ def _replace_file(path: pathlib.Path) -> Iterator[pathlib.Path]:
     """Give a temporary path, whose file replaces ``path`` once it is complete.
 
     If Python is stopped while it writes, the old file is therefore still there.
+    Windows can't replace a file while another program reads it, so this tries for a
+    second before it raises.
     """
     temporary = path.with_name(f"{path.name}.tmp")
     try:
         yield temporary
-        os.replace(temporary, path)
+        deadline = time.monotonic() + 1
+        while True:
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.01)
     finally:
         temporary.unlink(missing_ok=True)
 
