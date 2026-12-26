@@ -282,6 +282,8 @@ class ModelRun:
         components: list[Component],
         queue_size: int = 4,
         steps_back: int = 100,
+        run_model: Callable[[Model], Any] | None = None,
+        on_end: Callable[[Model], Any] | None = None,
     ):
         """Prepare a run. Nothing happens until ``start``.
 
@@ -291,6 +293,10 @@ class ModelRun:
             queue_size: how many entries the model can be ahead of the display. With
                 0, the model only runs while the display waits for an entry.
             steps_back: how many entries before the last one are kept.
+            run_model: runs the model until the end. By default the model runs until
+                it stops itself.
+            on_end: called on the model thread once ``run_model`` is done, but not
+                after an error or if the run was closed before that.
         """
         if queue_size < 0:
             raise ValueError(f"queue_size can't be negative, got {queue_size}")
@@ -300,6 +306,8 @@ class ModelRun:
         self._make_model = make_model
         self._components = components
         self._queue_size = queue_size
+        self._run_model = run_model or _run_until_stopped
+        self._on_end = on_end
         self._times: collections.deque[float] = collections.deque(maxlen=steps_back + 1)
         self._history = [
             collections.deque(maxlen=c.window and c.window + steps_back)
@@ -387,12 +395,15 @@ class ModelRun:
             # handler of TIME_ADVANCING would be too early: others may still have to
             # record the state at the old time.
             model.observe("time", ObservableSignals.CHANGED, set_new_values)
-            while not model.stopped:
-                model.run_for(1)
+            self._run_model(model)
+            if self._on_end is not None and not self._closed:
+                self._on_end(model)
             self._put(model.time, get_parts())  # time doesn't move on from here
         except Exception as error:
-            traceback.print_exception(error)
-            self.error = error
+            # A run_model with a loop of its own can't go on with a stopped model
+            if not self._closed:
+                traceback.print_exception(error)
+                self.error = error
         finally:
             with self._changed:
                 self._ended = True
@@ -515,6 +526,11 @@ class ModelRun:
             return self._ended and not self._queue and not self._back
 
 
+def _run_until_stopped(model: Model) -> None:
+    while not model.stopped:
+        model.run_for(1)
+
+
 @solara.component
 def _Entries(run: ModelRun, components: list[tuple[Component, int]], version: int):
     """Draw what was shown so far, or empty cards before the first entry.
@@ -555,6 +571,8 @@ def ThreadedViz(
     queue_size: int | None = None,
     steps_back: int = 100,
     name: str | None = None,
+    run_model: Callable[[Model], Any] | None = None,
+    on_end: Callable[[Model], Any] | None = None,
 ):
     """Show a model that runs on its own thread.
 
@@ -579,6 +597,11 @@ def ThreadedViz(
         steps_back: how many entries the page can go back. Each one is kept in memory,
             for ``SpaceView`` about 90 KB for 1,000 agents.
         name: the title of the page.
+        run_model: runs the model until the end, for example with ``model.run_until``.
+            By default the model runs until it stops itself. With this, the page also
+            has a button to go to the end without drawing each entry before it.
+        on_end: called with the model once ``run_model`` is done, on the model thread.
+            Not after an error or a reset.
     """
     has_console = CommandConsole in components
     if queue_size is None:
@@ -596,6 +619,7 @@ def ThreadedViz(
     )
     resets, set_resets = solara.use_state(0)
     playing = solara.use_reactive(False)
+    to_end = solara.use_ref(False)  # whether playing skips the drawing
     _, redraw = solara.use_state(0)
 
     run = solara.use_memo(
@@ -604,6 +628,8 @@ def ThreadedViz(
             [component for component, _ in paged],
             queue_size,
             steps_back,
+            run_model,
+            on_end,
         ),
         [resets],
     )
@@ -627,10 +653,15 @@ def ThreadedViz(
     def play(cancel: threading.Event):
         if run.time is None:
             show_next(wait=True)
-        while playing.value and not cancel.wait(play_interval / 1000):
+        while playing.value and not cancel.wait(
+            0 if to_end.current else play_interval / 1000
+        ):
             if run.finished:
                 playing.value = False
                 break
+            if to_end.current:
+                run.take(wait=True)
+                continue
             # Solara keeps drawing for as long as there is something new, and a click
             # waits for that. So only take the next entry once this one is drawn.
             drawn.clear()
@@ -645,6 +676,10 @@ def ThreadedViz(
         set_values(lambda values: {**values, name: value})
         if name in live_params:
             run.set_parameter(name, value)
+
+    def toggle_playing(until_end=False):
+        to_end.current = until_end
+        playing.value = not playing.value
 
     def reset():
         playing.value = False
@@ -679,7 +714,7 @@ def ThreadedViz(
         solara.Button(
             "❚❚" if playing.value else "▶",
             color="primary",
-            on_click=lambda: playing.set(not playing.value),
+            on_click=toggle_playing,
             disabled=finished,
         )
         solara.Button(
@@ -688,6 +723,13 @@ def ThreadedViz(
             on_click=step,
             disabled=playing.value or finished,
         )
+        if run_model is not None:
+            solara.Button(
+                "End",
+                color="primary",
+                on_click=lambda: toggle_playing(until_end=True),
+                disabled=playing.value or finished,
+            )
         if run.time is not None:
             solara.Text(f"Time: {run.time:g}")
 

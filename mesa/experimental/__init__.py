@@ -8,6 +8,8 @@ Current experimental modules:
     mesa_signals: Reactive programming capabilities for tracking state changes
     threaded_viz: Solara page for a model that runs on its own thread. Needs the
         ``viz`` extra, so it has to be imported explicitly
+    scenario_viz: Solara page to look at any run of a sweep again. Has to be imported
+        explicitly too
 
 Notes:
     - Features in this package may be changed or removed without notice

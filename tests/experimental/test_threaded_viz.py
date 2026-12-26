@@ -507,6 +507,26 @@ class Times:
         return lambda: model.time
 
 
+def test_close_ends_the_loop_of_the_user(start, capfd):
+    """Also one that would go on with a stopped model, and without an error."""
+    ended = []
+
+    def run_model(model):
+        try:
+            while model.x_sum >= 0:
+                model.run_for(1)
+        finally:
+            ended.append(model.stopped)
+
+    run = start(Walkers, run_model=run_model)
+    run.take(wait=True)
+    run.close()
+    wait_until(lambda: ended and run._ended)
+    assert ended == [True]
+    assert run.error is None
+    assert "Traceback" not in capfd.readouterr().err
+
+
 @pytest.mark.parametrize("steps_back", [0, 2, 100])
 def test_stepping_back_shows_what_was_shown_before(start, steps_back):
     """Every component gets the same history again, in both directions."""
