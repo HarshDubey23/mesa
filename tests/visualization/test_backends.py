@@ -806,6 +806,7 @@ def test_matplotlib_image_markers_without_structure(tmp_path):
         )
         ax = renderer.draw_agents()
         limits.append((ax.get_xlim(), ax.get_ylim()))
+        plt.close(renderer.canvas.figure)
 
     assert limits[1] == limits[0]
     image = ax.artists[0].offsetbox.get_window_extent()
