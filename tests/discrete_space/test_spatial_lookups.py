@@ -176,6 +176,7 @@ def test_voronoi_lookups():
     assert grid.find_nearest_cell([40, 40]) == grid._cells[2]
 
 
+@pytest.mark.filterwarnings("ignore:VoronoiGrid:FutureWarning")
 def test_voronoi_remove_cell_updates_kdtree():
     """Removing a cell should update the KDTree and prevent KeyError (#3984)."""
     centroids = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
@@ -193,6 +194,7 @@ def test_voronoi_remove_cell_updates_kdtree():
     assert grid._kdtree_dirty is False
 
 
+@pytest.mark.filterwarnings("ignore:VoronoiGrid:FutureWarning")
 def test_voronoi_lazy_rebuild_deferred_until_query():
     """VoronoiGrid KDTree rebuild should be deferred until nearest-cell query."""
     centroids = [(0.0, 0.0), (10.0, 0.0)]
@@ -215,6 +217,7 @@ def test_voronoi_lazy_rebuild_deferred_until_query():
         assert grid._kdtree_dirty is False
 
 
+@pytest.mark.filterwarnings("ignore:VoronoiGrid:FutureWarning")
 def test_voronoi_lazy_rebuild_batches_mutations_to_single_rebuild():
     """Multiple VoronoiGrid mutations should trigger a single rebuild at first query."""
     centroids = [(0.0, 0.0), (10.0, 0.0)]
@@ -244,6 +247,7 @@ def test_voronoi_lazy_rebuild_batches_mutations_to_single_rebuild():
         assert grid._kdtree_dirty is False
 
 
+@pytest.mark.filterwarnings("ignore:VoronoiGrid:FutureWarning")
 def test_voronoi_empty_grid_raises_value_error():
     """Querying an empty VoronoiGrid should raise ValueError."""
     centroids = [(0.0, 0.0), (10.0, 0.0)]
@@ -256,6 +260,7 @@ def test_voronoi_empty_grid_raises_value_error():
         grid.find_nearest_cell([0.0, 0.0])
 
 
+@pytest.mark.filterwarnings("ignore:VoronoiGrid:FutureWarning")
 def test_voronoi_non_spatial_cell_mutation_does_not_dirty_kdtree():
     """Mutating non-spatial cells should not mark KDTree dirty."""
     centroids = [(0.0, 0.0), (10.0, 0.0)]

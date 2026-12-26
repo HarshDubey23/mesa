@@ -179,15 +179,14 @@ class Grid(DiscreteSpace[T], HasPropertyLayers):
         """Add a cell to the grid.
 
         .. deprecated:: 3.5.4
-            A grid has a fixed set of cells, and from Mesa 4.0 this raises a
-            ``TypeError``. Use a Network or VoronoiGrid if you need to add or
-            remove cells.
+            A grid has a fixed set of cells, and Mesa 4.0 removes this method.
+            Use a Network if you need to add or remove cells.
         """
         warnings.warn(
-            f"{type(self).__name__}.add_cell() is deprecated and will raise a "
-            "TypeError in Mesa 4.0: a grid has a fixed set of cells. Use a Network "
-            "or VoronoiGrid if you need to add or remove cells. "
-            "See: https://mesa.readthedocs.io/latest/migration_guide.html#grids-don-t-add-or-remove-cells",
+            f"{type(self).__name__}.add_cell() is deprecated and removed in Mesa "
+            "4.0: a grid has a fixed set of cells. Use a Network if you need to add "
+            "or remove cells. "
+            "See: https://mesa.readthedocs.io/latest/migration_guide.html#only-a-network-can-add-and-remove-cells",
             FutureWarning,
             stacklevel=2,
         )
@@ -197,15 +196,14 @@ class Grid(DiscreteSpace[T], HasPropertyLayers):
         """Remove a cell from the grid.
 
         .. deprecated:: 3.5.4
-            A grid has a fixed set of cells, and from Mesa 4.0 this raises a
-            ``TypeError``. Use a Network or VoronoiGrid if you need to add or
-            remove cells.
+            A grid has a fixed set of cells, and Mesa 4.0 removes this method.
+            Use a Network if you need to add or remove cells.
         """
         warnings.warn(
-            f"{type(self).__name__}.remove_cell() is deprecated and will raise a "
-            "TypeError in Mesa 4.0: a grid has a fixed set of cells. Use a Network "
-            "or VoronoiGrid if you need to add or remove cells. "
-            "See: https://mesa.readthedocs.io/latest/migration_guide.html#grids-don-t-add-or-remove-cells",
+            f"{type(self).__name__}.remove_cell() is deprecated and removed in Mesa "
+            "4.0: a grid has a fixed set of cells. Use a Network if you need to add "
+            "or remove cells. "
+            "See: https://mesa.readthedocs.io/latest/migration_guide.html#only-a-network-can-add-and-remove-cells",
             FutureWarning,
             stacklevel=2,
         )

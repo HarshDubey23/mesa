@@ -12,6 +12,7 @@ Useful for models requiring irregular but mathematically meaningful spatial
 divisions, like territories, service areas, or natural regions.
 """
 
+import warnings
 from collections.abc import Sequence
 from itertools import combinations
 from random import Random
@@ -276,14 +277,40 @@ class VoronoiGrid(DiscreteSpace):
         return self._kdtree_cells[index]
 
     def add_cell(self, cell: Cell):
-        """Add a cell to the space."""
+        """Add a cell to the space.
+
+        .. deprecated:: 3.6
+            A cell that is added has no polygon and no neighbors,
+            and Mesa 4.0 removes this method. Make a new VoronoiGrid with other
+            centroids instead.
+        """
+        warnings.warn(
+            "VoronoiGrid.add_cell() is deprecated and removed in Mesa 4.0. Make a "
+            "new VoronoiGrid with other centroids instead. "
+            "See: https://mesa.readthedocs.io/latest/migration_guide.html#only-a-network-can-add-and-remove-cells",
+            FutureWarning,
+            stacklevel=2,
+        )
         super().add_cell(cell)
         if cell._position is not None:
             self._kdtree_cells.append(cell)
             self._kdtree_dirty = True
 
     def remove_cell(self, cell: Cell):
-        """Remove a cell from the space."""
+        """Remove a cell from the space.
+
+        .. deprecated:: 3.6
+            Removing a cell leaves a hole between the polygons of the others,
+            and Mesa 4.0 removes this method. Make a new VoronoiGrid with other
+            centroids instead.
+        """
+        warnings.warn(
+            "VoronoiGrid.remove_cell() is deprecated and removed in Mesa 4.0. Make a "
+            "new VoronoiGrid with other centroids instead. "
+            "See: https://mesa.readthedocs.io/latest/migration_guide.html#only-a-network-can-add-and-remove-cells",
+            FutureWarning,
+            stacklevel=2,
+        )
         super().remove_cell(cell)
         if cell._position is not None and cell in self._kdtree_cells:
             self._kdtree_cells.remove(cell)

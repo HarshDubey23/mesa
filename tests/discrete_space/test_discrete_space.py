@@ -7,6 +7,7 @@ import pickle
 import random
 import re
 import sys
+import warnings
 import weakref
 
 import networkx as nx
@@ -378,17 +379,35 @@ def test_grid_add_and_remove_cell_deprecated(grid_class):
     grid = grid_class((3, 3), random=random.Random(42))
     cell = grid._cells[(1, 1)]
 
-    with pytest.warns(FutureWarning, match="Network or VoronoiGrid") as record:
+    with pytest.warns(FutureWarning, match="Use a Network") as record:
         grid.remove_cell(cell)
     assert len(record) == 1
     assert record[0].filename == __file__
     assert (1, 1) not in grid._cells
 
-    with pytest.warns(FutureWarning, match="Network or VoronoiGrid") as record:
+    with pytest.warns(FutureWarning, match="Use a Network") as record:
         grid.add_cell(cell)
     assert len(record) == 1
     assert record[0].filename == __file__
     assert grid._cells[(1, 1)] is cell
+
+
+def test_voronoigrid_add_and_remove_cell_deprecated():
+    """It warns once, at the caller, and still works. Making a grid doesn't warn."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        grid = VoronoiGrid([(0, 0), (1, 3), (2, 1), (4, 2)], random=random.Random(42))
+    cell = grid._cells[1]
+
+    with pytest.warns(FutureWarning, match="VoronoiGrid.remove_cell") as record:
+        grid.remove_cell(cell)
+    assert [w.filename for w in record] == [__file__]
+    assert 1 not in grid._cells
+
+    with pytest.warns(FutureWarning, match="VoronoiGrid.add_cell") as record:
+        grid.add_cell(cell)
+    assert [w.filename for w in record] == [__file__]
+    assert grid._cells[1] is cell
 
 
 def test_neighborhood_cache_invalidated_on_topology_change():
