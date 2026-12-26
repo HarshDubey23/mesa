@@ -3096,6 +3096,45 @@ def test_computed_property_chain_computes_a_failing_value_once():
     assert calculated == firms[::-1]  # after an error, the last one starts
 
 
+def test_computed_property_computes_a_shared_failing_value_once():
+    """Reading it in two places would double the work with every layer."""
+    calculated = []
+
+    class Firm(HasEmitters):
+        staff = Observable(1)
+
+        def __init__(self, suppliers=()):
+            super().__init__()
+            self.suppliers = suppliers
+
+        @computed_property
+        def price(self):
+            calculated.append(self)
+            if not self.suppliers:
+                return 1 / self.staff
+            try:
+                return self.suppliers[0].price
+            except ZeroDivisionError:
+                return self.suppliers[1].price
+
+    layers = [[Firm(), Firm()]]
+    for _ in range(5):
+        layers.append([Firm(layers[-1]), Firm(layers[-1])])
+    shop = Firm(layers[-1])
+    assert shop.price == 1
+
+    for firm in layers[0]:
+        firm.staff = 0
+    for _ in range(2):
+        calculated.clear()
+        with pytest.raises(ZeroDivisionError):
+            _ = shop.price
+        assert len(calculated) == len(set(calculated)) == 13
+
+    layers[0][1].staff = 2
+    assert shop.price == 0.5
+
+
 def test_computed_property_only_depends_on_what_it_reads():
     """Not on what those values depend on, also if both have changed."""
     firm = _Firm()
