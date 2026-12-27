@@ -418,6 +418,26 @@ class ModelState[M: Model](_AttributeState):
     def _collect_columns(self) -> dict[str, Any]:
         return {name: (value,) for name, value in self.data.items()}
 
+    def _build_snapshot(self, time: float, columns: dict[str, Any]) -> Snapshot:
+        """Build the row in one call to Arrow if its values fit as they are.
+
+        Creating an Arrow array takes much longer than storing one value in it, and
+        the normal way creates one for every column.
+        """
+        row = {TIME_FIELD.name: time}
+        for name, arrow_type in self._fields:
+            values = columns.get(name, ())
+            if len(values) != 1 or not is_plain_value(values[0], arrow_type):
+                return super()._build_snapshot(time, columns)
+            row[name] = values[0]
+        # from_pandas stores NaN as a missing value
+        rows = pa.array([row], type=self._row_type, from_pandas=True)
+        return pa.RecordBatch.from_struct_array(rows)
+
+    def _set_schema(self, schema: pa.Schema, origin: str) -> None:
+        super()._set_schema(schema, origin)
+        self._row_type = pa.struct(list(self._snapshot_schema))
+
     def close(self):
         """Close the state."""
         super().close()

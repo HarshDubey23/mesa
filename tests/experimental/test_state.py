@@ -591,6 +591,46 @@ def test_model_state():
     assert state.model is None
 
 
+def test_model_state_snapshot():
+    """Every value is stored the same way, whether or not it needs a conversion."""
+    model = Model()
+    state = ModelState("test", model, fields=["count", "share", "name"])
+
+    snapshots = []
+    for time, values in enumerate(
+        [
+            (1, None, "a"),  # the type of share isn't known yet
+            (2, 0.5, "b"),
+            (3, float("nan"), "c"),
+            (np.int32(4), 1, "é"),
+            (None, np.float64(0.25), None),
+        ]
+    ):
+        model.count, model.share, model.name = values
+        snapshots.append(state.take_snapshot(time))
+
+    assert [list(snapshot.to_pylist()[0].values()) for snapshot in snapshots] == [
+        [0.0, 1, None, "a"],
+        [1.0, 2, 0.5, "b"],
+        [2.0, 3, None, "c"],
+        [3.0, 4, 1.0, "é"],
+        [4.0, None, 0.25, None],
+    ]
+    expected = pa.schema(
+        {
+            "time": pa.float64(),
+            "count": pa.int64(),
+            "share": pa.float64(),
+            "name": pa.string(),
+        }
+    )
+    assert all(snapshot.schema == expected for snapshot in snapshots[1:])
+
+    model.count = 1.5
+    with pytest.raises(TypeError, match="column 'count'"):
+        state.take_snapshot(5)
+
+
 def test_table_state():
     """Test TableState."""
     state = TableState("test", fields="test", clear_schedule=None)
