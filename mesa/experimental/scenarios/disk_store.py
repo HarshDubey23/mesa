@@ -701,6 +701,10 @@ class DiskStore:
                 size = source.size()
                 while (offset := source.tell()) < size:
                     table = pa_ipc.open_stream(source).read_all()
+                    # A complete stream ends with these bytes, zeros don't
+                    source.seek(source.tell() - 8)
+                    if source.read(8) != b"\xff\xff\xff\xff\0\0\0\0":
+                        break
                     ids = table.schema.metadata
                     run_id = RunId(*(int(ids[name.encode()]) for name in ID_COLUMNS))
                     runs.append((run_id, _Location(path, offset, table.num_rows)))

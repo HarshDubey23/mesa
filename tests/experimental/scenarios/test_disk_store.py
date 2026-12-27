@@ -571,12 +571,12 @@ def test_store_layout(tmp_path):
 # ============================================================
 
 
-@pytest.mark.parametrize("tail", [b"", b"\0" * 64, b"\xff" * 64], ids=len)
+@pytest.mark.parametrize("tail", [b"", b"\0" * 4096, b"\xff" * 4096], ids=len)
 def test_complete_runs_are_read_wherever_a_file_was_cut_off(populated_disk_store, tail):
     """A crash can leave part of a run, zeros or other bytes at the end of a file.
 
-    Zeros can look like the end of a run that was cut off. That run then has fewer
-    rows than it wrote, so it is missing as well.
+    Zeros in the data of a run look like values, so only the end of a run says
+    whether it is complete.
     """
     store, scenarios = populated_disk_store
     writer = store.writer()
@@ -590,13 +590,10 @@ def test_complete_runs_are_read_wherever_a_file_was_cut_off(populated_disk_store
     content = path.read_bytes()
 
     for cut in range(0, len(content), 7):
-        path.write_bytes(content[:cut] + tail)
-        lost = store._find_lost_runs()
-        complete = [i for i, end in zip(run_ids, ends, strict=True) if end <= cut]
-        assert set(complete).isdisjoint(lost)
-        # a run that is only missing the marker at its end is complete too
-        assert run_ids[len(run_ids) - len(lost) :] == lost
-        assert len(lost) >= len(run_ids) - len(complete) - 1
+        damaged = content[:cut] + tail
+        path.write_bytes(damaged)
+        complete = [i for i, e in zip(run_ids, ends) if damaged[:e] == content[:e]]
+        assert store._find_lost_runs() == run_ids[len(complete) :]
         for run_id in complete:
             store.retrieve_output(run_id)
 
