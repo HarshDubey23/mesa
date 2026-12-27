@@ -24,6 +24,7 @@ from mesa.discrete_space.discrete_space import DiscreteSpace
 from mesa.exceptions import (
     CellMissingException,
     CellNotEmptyException,
+    ConnectionMissingException,
     SpaceException,
 )
 
@@ -92,11 +93,6 @@ class Network(DiscreteSpace[NetworkCell]):
                 "Incorrect Layout Argument.\nShould be either `Mapping` or `Callable`"
             )
 
-        self._kdtree_cells = []
-        self._kdtree_dirty = False  # True when KDTree needs a rebuild.
-        positions_for_tree = []
-
-        # Create cells and gather KD-Tree data simultaneously
         for node_id in self.G.nodes:
             try:
                 pos = node_positions[node_id]
@@ -113,18 +109,12 @@ class Network(DiscreteSpace[NetworkCell]):
             )
             self._register_cell(cell)
 
-            self._kdtree_cells.append(cell)
-            positions_for_tree.append(pos)
-
-        if positions_for_tree:
-            self._kdtree = KDTree(np.array(positions_for_tree))
-        else:
-            self._kdtree = None
-
+        self._rebuild_kdtree()
         self._connect_cells()
 
     def _rebuild_kdtree(self) -> None:
         """Rebuild the KD-Tree."""
+        self._kdtree_cells = list(self._cells.values())
         if self._kdtree_cells:
             positions = np.array([c._position for c in self._kdtree_cells])
             self._kdtree = KDTree(positions)
@@ -214,15 +204,13 @@ class Network(DiscreteSpace[NetworkCell]):
             cell.random = self.random
         self._register_cell(cell)
         self.G.add_node(cell.coordinate)
-        self._kdtree_cells.append(cell)
         self._kdtree_dirty = True
 
     def remove_cell(self, cell: NetworkCell):
         """Remove a cell from the space, and its node from the graph.
 
-        On a directed graph, cells are connected to their successors only, so the
-        cell is also disconnected from every predecessor that points to it. The cell
-        loses its connections, and can be added again to this or another network.
+        The cell loses its connections, and can be added again to this or another
+        network.
 
         Note:
             This clears the cached neighborhoods of all cells in the space, and each is
@@ -240,21 +228,16 @@ class Network(DiscreteSpace[NetworkCell]):
             raise CellNotEmptyException(node, len(cell.agents))
         self._check_no_layers()
 
-        # the cells that are connected to this one
-        if self.G.is_directed():
-            others = [self._cells[other] for other in self.G.predecessors(node)]
-        else:
-            others = list(cell.connections.values())
+        import networkx as nx  # noqa: PLC0415
+
+        others = {self._cells[other] for other in nx.all_neighbors(self.G, node)}
+        self.G.remove_node(node)
         for other in others:
-            if other is not cell:
-                other.disconnect(cell)
-        cell.connections.clear()
+            self._follow_graph(cell, other)
         cell._clear_cache()
 
         del self._cells[node]
         self.__dict__.pop("all_cells", None)
-        self.G.remove_node(node)
-        self._kdtree_cells.remove(cell)
         self._kdtree_dirty = True
 
         # A layer made later has no value for this cell, so the others move up
@@ -273,28 +256,40 @@ class Network(DiscreteSpace[NetworkCell]):
             )
 
     def add_connection(self, cell1: NetworkCell, cell2: NetworkCell):
-        """Add a connection between the two cells.
+        """Add an edge to the graph, and connect the cells in the same way.
 
-        On a directed graph, only cell1 is connected to cell2, matching the
-        single edge added to the graph.
+        On a directed graph, only cell1 is connected to cell2.
 
         Raises:
             ValueError: If one of the cells is not in this network.
         """
-        if self.G.is_directed():
-            self._check_in_space(cell1, cell2)
-            cell1.connect(cell2)
-        else:
-            super().add_connection(cell1, cell2)
+        self._check_in_space(cell1, cell2)
         self.G.add_edge(cell1.coordinate, cell2.coordinate)
+        self._follow_graph(cell1, cell2)
 
     def remove_connection(self, cell1: NetworkCell, cell2: NetworkCell):
-        """Remove a connection between the two cells.
+        """Remove an edge from the graph, and the connection that it stands for.
 
-        On a directed graph, only the connection from cell1 to cell2 is removed.
+        On a directed graph, only the connection from cell1 to cell2 is removed. If the
+        graph has more than one edge between the cells, they stay connected until the
+        last one is removed.
+
+        Raises:
+            ConnectionMissingException: If the graph has no such edge.
         """
-        if self.G.is_directed():
-            cell1.disconnect(cell2)
-        else:
-            super().remove_connection(cell1, cell2)
+        if not self.G.has_edge(cell1.coordinate, cell2.coordinate):
+            raise ConnectionMissingException(cell1, cell2)
         self.G.remove_edge(cell1.coordinate, cell2.coordinate)
+        self._follow_graph(cell1, cell2)
+
+    def _follow_graph(self, cell1: NetworkCell, cell2: NetworkCell) -> None:
+        """Connect or disconnect the two cells, so that they match the graph.
+
+        This only looks at the edges between the two, because connecting a cell to all
+        its neighbors again takes long if it has many.
+        """
+        for cell, other in ((cell1, cell2), (cell2, cell1)):
+            if self.G.has_edge(cell.coordinate, other.coordinate):
+                cell.connect(other)
+            elif other.coordinate in cell.connections:
+                cell.disconnect(other)

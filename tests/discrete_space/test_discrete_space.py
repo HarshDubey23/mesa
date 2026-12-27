@@ -610,6 +610,33 @@ def test_network_directed_connections():
     assert _connected_to(grid._cells[0]) == {1}
 
 
+@pytest.mark.parametrize(
+    "graph_type", [nx.Graph, nx.DiGraph, nx.MultiGraph, nx.MultiDiGraph]
+)
+def test_network_cells_follow_the_graph(graph_type):
+    """After every change, the connections are those of a new network of the graph.
+
+    The graph has a self-loop, and parallel edges if its type allows them.
+    """
+    network = Network(
+        graph_type([(0, 0), (0, 1), (0, 1), (1, 0), (1, 2)]), random=random.Random(42)
+    )
+
+    def check():
+        new = Network(network.G, random=random.Random(42))
+        for cell in network.all_cells:
+            assert _connected_to(cell) == _connected_to(new[cell.coordinate])
+
+    network.add_connection(network[2], network[2])
+    check()
+    while network.G.number_of_edges() > 2:
+        start, end = next(iter(network.G.edges()))
+        network.remove_connection(network[start], network[end])
+        check()
+    network.remove_cell(network[2])
+    check()
+
+
 def test_network_undirected_remove_cell_unchanged():
     """Undirected networks keep connecting and disconnecting both ways."""
     grid = Network(nx.Graph([(0, 1), (1, 2)]), random=random.Random(42))
