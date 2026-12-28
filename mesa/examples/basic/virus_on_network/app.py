@@ -26,7 +26,7 @@ def agent_portrayal(agent):
 
 
 def get_resistant_susceptible_ratio(model):
-    ratio = model.resistant_susceptible_ratio()
+    ratio = model.resistant_susceptible_ratio
     ratio_text = r"$\infty$" if ratio is math.inf else f"{ratio:.2f}"
     infected_text = str(number_infected(model))
 

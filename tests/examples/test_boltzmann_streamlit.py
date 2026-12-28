@@ -26,9 +26,9 @@ def test_streamlit_simulation_step_alignment(monkeypatch, mocker, num_ticks):
 
     assert model.time == num_ticks
     assert plotted["step"].tolist() == list(range(num_ticks + 1))
-    assert plotted["gini"].tolist() == pytest.approx(
-        model.datacollector.model_vars["Gini"]
-    )
+    model.stop()  # record the last step as well
+    recorded = model.data_recorder.datasets["model_data"].to_pandas()
+    assert plotted["gini"].tolist() == recorded["gini"].tolist()
     assert streamlit.progress.return_value.progress.call_args.args[0] == 1.0
     assert streamlit.empty.return_value.text.call_args.args[0] == (
         f"Step = {num_ticks}"

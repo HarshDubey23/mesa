@@ -42,8 +42,6 @@ class Trader(CellAgent):
         self.metabolism_sugar = metabolism_sugar
         self.metabolism_spice = metabolism_spice
         self.vision = vision
-        self.prices = []
-        self.trade_partners = []
 
     def get_trader(self, cell):
         """
@@ -197,8 +195,9 @@ class Trader(CellAgent):
                     return
 
             # Capture data
-            self.prices.append(price)
-            self.trade_partners.append(other.unique_id)
+            self.model.trades.add_row(
+                {"trader": self.unique_id, "partner": other.unique_id, "price": price}
+            )
 
     ######################################################################
     #                                                                    #
@@ -282,8 +281,6 @@ class Trader(CellAgent):
 
     def step(self):
         """Agent step method."""
-        self.prices = []
-        self.trade_partners = []
         self.move()
         self.eat()
         self.maybe_die()
