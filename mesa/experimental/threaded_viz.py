@@ -64,12 +64,17 @@ import pyarrow as pa
 import solara
 from matplotlib.figure import Figure
 
+from mesa.discrete_space import Network
 from mesa.experimental.data_collection import ModelState
 from mesa.experimental.mesa_signals import ModelSignals, ObservableSignals
 from mesa.model import Model
 from mesa.visualization import SpaceRenderer
-from mesa.visualization.backends import MatplotlibBackend
-from mesa.visualization.solara_viz import UserInputs, split_model_params
+from mesa.visualization.solara_viz import (
+    ComponentsView,
+    SpaceRendererComponent,
+    UserInputs,
+    split_model_params,
+)
 
 __all__ = ["Component", "LinePlot", "ModelRun", "SpaceView", "ThreadedViz"]
 
@@ -89,15 +94,25 @@ class Component(Protocol):
 class LinePlot:
     """A line for each of the given model attributes, over time."""
 
-    def __init__(self, *attributes: str, window: int | None = None):
+    def __init__(
+        self,
+        *attributes: str,
+        window: int | None = None,
+        colors: list[str] | None = None,
+        post_process: Callable | None = None,
+    ):
         """Create the plot.
 
         Args:
             attributes: names of the model attributes to plot, which are numbers.
             window: how many of the last entries to show, or None for all.
+            colors: a color for each attribute.
+            post_process: called with the Matplotlib axes.
         """
         self.attributes = attributes
         self.window = window
+        self.colors = colors or [None] * len(attributes)
+        self.post_process = post_process
 
     def connect(self, model):
         """Take a snapshot of the attributes for each entry."""
@@ -110,53 +125,132 @@ class LinePlot:
         """Draw the lines."""
         data = pa.Table.from_batches(history).to_pandas()
         ax = Figure().add_subplot()
-        for name in self.attributes:
-            ax.plot(data["time"], data[name], label=name)
+        for name, color in zip(self.attributes, self.colors, strict=True):
+            ax.plot(data["time"], data[name], label=name, color=color)
         ax.set_xlabel("time")
         ax.legend()
-        solara.FigureMatplotlib(ax.figure, format="png")
+        if self.post_process is not None:
+            self.post_process(ax)
+        solara.FigureMatplotlib(ax.figure, format="png", bbox_inches="tight")
+
+
+class _EntryRenderer(SpaceRenderer):
+    """Draws what was stored for one entry, without reading the model.
+
+    Has the settings of ``renderer``, and draws in the same way.
+    """
+
+    def __init__(self, renderer, space_drawer, agents, layers):
+        self.__dict__.update(renderer.__dict__)
+        self.space_drawer = space_drawer
+        self.backend_renderer = type(renderer.backend_renderer)(space_drawer)
+        self.backend_renderer.initialize_canvas()
+        self._agents = agents
+        self._layers = layers
+
+    def _find_space(self, model):
+        """Keep the space, of which only the type and size are used."""
+        return self.space
+
+    def _update_space_drawer(self):
+        """Keep the drawer, because it was made for this entry."""
+
+    def draw_agents(self):
+        """Draw the stored agents."""
+        return self.backend_renderer.draw_agents(
+            dict(self._agents),  # a copy, because drawing removes keys from it
+            **{**self._get_altair_chart_size(), **self.draw_agent_kwargs},
+        )
+
+    def draw_property_layer(self):
+        """Draw the stored property layers."""
+        return self.backend_renderer.draw_property_layer(
+            self.space,
+            self._layers,
+            self.property_layer_portrayal,
+            **self._get_altair_chart_size(),
+        )
 
 
 class SpaceView:
-    """The agents in the model's space, drawn with Matplotlib.
-
-    Property layers are not shown yet.
-    """
+    """The model's space, drawn in the same way as in ``SolaraViz``."""
 
     window = 1
 
-    def __init__(self, agent_portrayal: Callable):
+    def __init__(
+        self,
+        agent_portrayal: Callable,
+        property_layer_portrayal: Callable | None = None,
+        *,
+        backend: str = "matplotlib",
+        structure: dict[str, Any] | None = None,
+        post_process: Callable | None = None,
+        **kwargs,
+    ):
         """Create the view.
 
         Args:
             agent_portrayal: returns an AgentPortrayalStyle for an agent. It is
                 called on the model thread.
+            property_layer_portrayal: returns a PropertyLayerStyle for the name of a
+                property layer. Without it, the layers are not shown.
+            backend: "matplotlib" or "altair".
+            structure: the arguments for ``SpaceRenderer.setup_structure``.
+            post_process: called with the Matplotlib axes, or with the Altair chart,
+                which it then has to return.
+            **kwargs: the other arguments for ``SpaceRenderer.setup_agents``.
         """
         self.agent_portrayal = agent_portrayal
+        self.property_layer_portrayal = property_layer_portrayal
+        self.backend = backend
+        self.structure = structure or {}
+        self.post_process = post_process
+        self.kwargs = kwargs
 
     def connect(self, model):
-        """Collect the position and style of every agent for each entry."""
-        renderer = SpaceRenderer(model, backend="matplotlib")
+        """Collect the agents and property layers for each entry."""
+        renderer = (
+            SpaceRenderer(model, backend=self.backend)
+            .setup_structure(**self.structure)
+            .setup_agents(self.agent_portrayal, **self.kwargs)
+            .setup_property_layer(self.property_layer_portrayal)
+        )
+        renderer.post_process = self.post_process
+        renderer._update_space_drawer()
+        space = renderer.space
+        seen = None
 
         def take():
+            nonlocal seen
+            if isinstance(space, Network):
+                # The model can change the graph, so draw a copy, shared until it does
+                current = [*space.all_cells.cells, *space.G.edges]
+                if current != seen:
+                    seen = current
+                    renderer._update_space_drawer()
+                    renderer.space_drawer.graph = space.G.copy()
             agents = renderer.backend_renderer.collect_agent_data(
-                renderer.space,
+                space,
                 self.agent_portrayal,
                 default_size=renderer.space_drawer.s_default,
             )
-            return renderer.space_drawer, renderer._map_coordinates(agents)
+            layers = None
+            if self.property_layer_portrayal is not None:
+                layers = {k: layer.copy() for k, layer in space.property_layers.items()}
+            return (
+                renderer,
+                renderer.space_drawer,
+                renderer._map_coordinates(agents),
+                layers,
+            )
 
         return take
 
     def draw(self, history):
-        """Draw the space and the agents of the last entry."""
-        structure, agents = history[-1]
-        backend = MatplotlibBackend(structure)
-        backend.initialize_canvas()
-        backend.draw_structure()
-        # a copy, because drawing removes keys from it
-        backend.draw_agents(dict(agents))
-        solara.FigureMatplotlib(backend.fig, format="png")
+        """Draw the space of the last entry."""
+        renderer = _EntryRenderer(*history[-1])
+        # The renderer is new for each entry, so the figure is drawn again
+        SpaceRendererComponent(None, renderer, dependencies=[renderer])
 
 
 class ModelRun:
@@ -344,28 +438,45 @@ class ModelRun:
 
 
 @solara.component
-def _Entries(run: ModelRun, components: list[Component], time: float, taken: int):
-    """Draw what was shown so far.
+def _Entries(
+    run: ModelRun, components: list[tuple[Component, int]], time: float, taken: int
+):
+    """Draw what was shown so far, each component in a card.
 
     Separate from the controls, because Solara only draws a component again when an
     argument changes. ``time`` and ``taken`` only change when another entry is shown.
     There can be two entries for the last time, so ``time`` alone isn't enough.
     """
-    with solara.Columns():
-        for component, history in zip(components, run.get_history()):
-            component.draw(history)
+    history = solara.use_ref(None)
+    history.current = run.get_history()  # once, so all cards show the same entry
+
+    def make_card(i, component):
+        @solara.component
+        def Card(entry):
+            # With a height, an image is made to fit in its card
+            with solara.Column(style="height: 100%"):
+                component.draw(history.current[i])
+
+        return Card
+
+    cards = solara.use_memo(
+        lambda: [(make_card(i, c), page) for i, (c, page) in enumerate(components)], []
+    )
+    # It gives its second argument to every card. For SolaraViz that is the model.
+    ComponentsView(list(cards), (run, time, taken))
 
 
 @solara.component
 def ThreadedViz(
     make_model: Callable[..., Model],
-    components: list[Component],
+    components: list[Component | tuple[Component, int]],
     model_params: dict[str, Any] | None = None,
     *,
     live_params: Collection[str] = (),
     play_interval: int = 100,
     queue_size: int = 4,
     steps_back: int = 100,
+    name: str | None = None,
 ):
     """Show a model that runs on its own thread.
 
@@ -376,7 +487,8 @@ def ThreadedViz(
             a ``Scenario`` it also creates the scenario. After a reset the old model still
             finishes the step it is in, so more than one model can run at the same
             time. They shouldn't write to the same file.
-        components: what to show.
+        components: what to show, each in a card that can be moved and resized. Give
+            ``(component, page)`` to put it on another page than 0.
         model_params: parameters of the model, in the same form as for ``SolaraViz``.
             A changed value is used from the next reset.
         live_params: names of the inputs in ``model_params`` that also change the
@@ -386,7 +498,9 @@ def ThreadedViz(
         queue_size: how many entries the model can be ahead of the display.
         steps_back: how many entries the page can go back. Each one is kept in memory,
             for ``SpaceView`` about 90 KB for 1,000 agents.
+        name: the title of the page.
     """
+    paged = [c if isinstance(c, tuple) else (c, 0) for c in components]
     inputs, fixed = split_model_params(model_params or {})
     if unknown := set(live_params) - set(inputs):
         raise ValueError(f"live_params without an input: {sorted(unknown)}")
@@ -400,7 +514,7 @@ def ThreadedViz(
     run = solara.use_memo(
         lambda: ModelRun(
             functools.partial(make_model, **values),
-            components,
+            [component for component, _ in paged],
             queue_size,
             steps_back,
         ),
@@ -449,6 +563,10 @@ def ThreadedViz(
         playing.value = False
         set_resets(resets + 1)
 
+    if name:
+        with solara.AppBar():
+            solara.AppBarTitle(name)
+
     if inputs:
         with solara.Sidebar(), solara.Card("Model Parameters"):
             UserInputs(inputs, on_change=change)
@@ -481,4 +599,4 @@ def ThreadedViz(
         solara.Error(f"error in model: {run.error}")
 
     if run.time is not None:
-        _Entries(run, components, run.time, run.taken)
+        _Entries(run, paged, run.time, run.taken)

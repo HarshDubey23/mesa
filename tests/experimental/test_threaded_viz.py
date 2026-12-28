@@ -129,7 +129,7 @@ def test_components_show_the_same_step(start):
     run = start(lambda: Walkers(step_time=0.002), [space, plot])
     for _ in range(20):
         run.take(wait=True)
-        [[(_, agents)], rows] = run.get_history()
+        [[(_, _, agents, _)], rows] = run.get_history()
         assert agents["loc"][:, 0].sum() == rows[-1]["x_sum"][0].as_py()
 
 
@@ -182,12 +182,12 @@ def test_the_space_view_keeps_what_was_shown(start):
     """An entry doesn't change when the model moves on."""
     run = start(Walkers, [SpaceView(style)], queue_size=1)
     run.take(wait=True)
-    [[(_, agents)]] = run.get_history()
+    [[(_, _, agents, _)]] = run.get_history()
     before = agents["loc"].copy()
     for _ in range(5):
         run.take(wait=True)
     np.testing.assert_array_equal(agents["loc"], before)
-    [[(_, later)]] = run.get_history()
+    [[(_, _, later, _)]] = run.get_history()
     assert not np.array_equal(later["loc"], before)
 
 
