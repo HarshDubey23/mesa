@@ -32,6 +32,7 @@ class Slider(UserParam):
         max: Maximum value (Python or NumPy integer or floating-point number)
         step: Step size (Python or NumPy integer or floating-point number)
         dtype: either int or float
+        live: whether it can change a running model (only in ``ThreadedViz``)
     """
 
     def __init__(
@@ -42,6 +43,7 @@ class Slider(UserParam):
         max: int | float | np.integer | np.floating | None = None,
         step: int | float | np.integer | np.floating = 1,
         dtype: type[int] | type[float] | None = None,
+        live: bool = False,
     ):
         """Initializes a slider accepting Python and NumPy numeric values.
 
@@ -52,6 +54,7 @@ class Slider(UserParam):
             max: Maximum value (Python or NumPy integer or floating-point number)
             step: Step size (Python or NumPy integer or floating-point number)
             dtype: either int or float
+            live: whether it can change a running model (only in ``ThreadedViz``)
         """
         value, min, max, step = (
             convert_numpy_scalar(number)
@@ -65,6 +68,7 @@ class Slider(UserParam):
         self.min = min
         self.max = max
         self.step = step
+        self.live = live
 
         # Validate option type to make sure values are supplied properly
         valid = not (self.value is None or self.min is None or self.max is None)

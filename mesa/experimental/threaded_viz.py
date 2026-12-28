@@ -38,7 +38,7 @@ import functools
 import queue
 import threading
 import traceback
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any, Protocol
 
@@ -199,7 +199,6 @@ class ModelRun:
         make_model: Callable[[], Model],
         components: list[Component],
         queue_size: int = 4,
-        live_params: Collection[str] = (),
     ):
         """Prepare a run. Nothing happens until ``start``.
 
@@ -207,7 +206,6 @@ class ModelRun:
             make_model: creates the model. It is called on the model thread.
             components: the components that need data from the model.
             queue_size: how many entries the model can be ahead of the display.
-            live_params: names of the model attributes that ``set_parameter`` changes.
         """
         self.time: float | None = None
         self.taken = 0
@@ -221,7 +219,6 @@ class ModelRun:
         self._queue = queue.SimpleQueue()  # ends with None
         self._room = threading.Semaphore(queue_size - 1)
         self._closed = False
-        self._live_params = live_params
         self._new_values = queue.SimpleQueue()
 
     def start(self) -> Callable[[], None]:
@@ -237,14 +234,12 @@ class ModelRun:
         self._queue.put(None)
 
     def set_parameter(self, name: str, value: Any) -> None:
-        """Change an attribute of the model, before its next step."""
+        """Change an attribute of the model, with an event before its next step."""
         self._new_values.put((name, value))
 
     def _run(self) -> None:
         try:
             model = self._make_model()
-            for name in self._live_params:
-                getattr(model, name)  # setting it would hide that nothing uses it
             takes = [component.connect(model) for component in self._components]
 
             def put_entry(signal=None):
@@ -261,7 +256,11 @@ class ModelRun:
             model.observe("model", ModelSignals.TIME_ADVANCING, put_entry)
             while not model.stopped:
                 while not self._new_values.empty():
-                    setattr(model, *self._new_values.get())
+                    name, value = self._new_values.get()
+                    getattr(model, name)  # setting it would hide that nothing uses it
+                    model.schedule_event(
+                        setattr, at=model.time, function_args=[model, name, value]
+                    )
                 model.run_for(1)
             put_entry()  # time doesn't move on from the last state
         except Exception as error:
@@ -307,7 +306,6 @@ def ThreadedViz(
     components: list[Component],
     model_params: dict[str, Any] | None = None,
     *,
-    live_params: Collection[str] = (),
     play_interval: int = 100,
 ):
     """Show a model that runs on its own thread.
@@ -318,13 +316,13 @@ def ThreadedViz(
             model still finishes its step, so two models can run at the same time.
         components: what to show.
         model_params: parameters of the model, in the same form as for ``SolaraViz``.
-            A change before the first step starts a new model. After that, they can
-            only change again after a reset.
-        live_params: names of the ``model_params`` that can also change during a run.
-            Each has to be an attribute of the model, which is set between two steps.
+            A change before the first step starts a new model. After that, only inputs
+            with ``live=True`` can change. The new value is set on the model by an
+            event, so the model needs an attribute with the name of the parameter.
         play_interval: milliseconds to wait between two entries.
     """
     inputs, fixed = split_model_params(model_params or {})
+    live = {name for name, options in inputs.items() if options.get("live")}
     values, set_values = solara.use_state(
         {**fixed, **{name: options.get("value") for name, options in inputs.items()}}
     )
@@ -333,12 +331,7 @@ def ThreadedViz(
     _, redraw = solara.use_state(0)
 
     run = solara.use_memo(
-        lambda: ModelRun(
-            functools.partial(make_model, **values),
-            components,
-            live_params=live_params,
-        ),
-        [resets],
+        lambda: ModelRun(functools.partial(make_model, **values), components), [resets]
     )
     solara.use_effect(run.start, [run])
 
@@ -366,7 +359,7 @@ def ThreadedViz(
         set_values(lambda values: {**values, name: value})
         if run.taken < 2:  # before the first step
             set_resets(resets + 1)
-        elif name in live_params:
+        elif name in live:
             run.set_parameter(name, value)
 
     def reset():
@@ -378,7 +371,7 @@ def ThreadedViz(
             UserInputs(
                 inputs,
                 on_change=change,
-                disabled=() if run.taken < 2 else set(inputs) - set(live_params),
+                disabled=() if run.taken < 2 else set(inputs) - live,
             )
 
     with solara.Row():

@@ -15,6 +15,7 @@ from mesa import Model
 from mesa.discrete_space import CellAgent, Network, OrthogonalMooreGrid
 from mesa.experimental.threaded_viz import LinePlot, ModelRun, SpaceView, ThreadedViz
 from mesa.time import Schedule
+from mesa.visualization import Slider
 from mesa.visualization.components import AgentPortrayalStyle
 
 
@@ -465,10 +466,10 @@ class Growing(Model):
 
 
 @pytest.mark.parametrize("queue_size", [1, 4])
-def test_a_live_parameter_is_like_a_change_between_two_runs(queue_size):
-    """The entries are those of a script that sets the attribute at the same time."""
+def test_a_new_value_gives_the_same_run_as_a_script(queue_size):
+    """The entries are those of a script that schedules an event for it."""
     plot = LinePlot("rate", "size")
-    run = ModelRun(Growing, [plot], queue_size, live_params=["rate"])
+    run = ModelRun(Growing, [plot], queue_size)
     close = run.start()
     for step in range(20):
         run.take()
@@ -479,10 +480,9 @@ def test_a_live_parameter_is_like_a_change_between_two_runs(queue_size):
 
     model, script = Growing(), []
     changed_at = next(row["time"] for row in page if row["rate"] == 3)
+    model.schedule_event(setattr, at=changed_at, function_args=[model, "rate", 3])
     for step in range(20):
         model.run_until(step)
-        if step == changed_at:
-            model.rate = 3
         script.append({"time": step, "rate": model.rate, "size": model.size})
     assert page == script
     assert 5 < changed_at <= 5 + queue_size + 1
@@ -491,12 +491,10 @@ def test_a_live_parameter_is_like_a_change_between_two_runs(queue_size):
 def test_parameters_on_the_page(make_page):
     """All work before the first step, and then only the live ones until a reset."""
     params = {
-        "rate": {"type": "SliderInt", "label": "Rate", "value": 1, "min": 1, "max": 9},
+        "rate": Slider("Rate", 1, 1, 9, live=True),
         "size": {"type": "SliderInt", "label": "Size", "value": 0, "min": 0, "max": 9},
     }
-    page = make_page(
-        Growing, LinePlot("size"), model_params=params, live_params=["rate"]
-    )
+    page = make_page(Growing, LinePlot("size"), model_params=params)
 
     def slider(label):
         return next(
@@ -526,7 +524,8 @@ def test_parameters_on_the_page(make_page):
 
 def test_a_live_parameter_has_to_be_an_attribute():
     """Setting it would otherwise do nothing, without an error."""
-    run = ModelRun(Walkers, [], live_params=["speed"])
+    run = ModelRun(Walkers, [])
+    run.set_parameter("speed", 3)
     close = run.start()
     assert not run.take()
     close()
