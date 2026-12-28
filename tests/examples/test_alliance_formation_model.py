@@ -73,8 +73,15 @@ def test_alliance_model_step_forms_disjoint_alliances():
 
 
 def test_alliance_plot_network_wraps_and_renders_edges():
-    """plot_network gives every agent a unique wrapped position across all three layers."""
-    from mesa.examples.advanced.alliance_formation.app import plot_network  # noqa: PLC0415
+    """NetworkPlot gives every agent a unique wrapped position across all three layers."""
+    from mesa.examples.advanced.alliance_formation.app import (  # noqa: PLC0415
+        NetworkPlot,
+    )
+
+    @solara.component
+    def plot_network(model):
+        with solara.Column():
+            NetworkPlot().draw([NetworkPlot().connect(model)()])
 
     model = MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=42))
 

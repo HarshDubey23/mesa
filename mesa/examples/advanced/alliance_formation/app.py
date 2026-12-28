@@ -6,8 +6,7 @@ from mesa.examples.advanced.alliance_formation.model import (
     AllianceScenario,
     MultiLevelAllianceModel,
 )
-from mesa.visualization import SolaraViz
-from mesa.visualization.utils import update_counter
+from mesa.experimental.threaded_viz import ThreadedViz
 
 model_params = {
     "rng": {
@@ -33,17 +32,14 @@ model_params = {
     },
 }
 
-# Create visualization elements. The visualization elements are solara components
-# that receive the model instance as a "prop" and display it in a certain way.
-# Under the hood these are just classes that receive the model instance.
-# You can also author your own visualization elements, which can also be functions
-# that receive the model instance and return a valid solara component.
+# A visualization element has two halves. connect gets the model, and returns a function
+# that returns what to draw at each time. This runs next to the model, so it may not
+# return something that the model still changes. draw gets what was returned for the
+# time that is shown, and displays it with solara.
 
 
-@solara.component
-def plot_network(model):
-    update_counter.get()
-
+def get_network(model):
+    """Return the place and look of the agents, and the lines between them."""
     # Draw each level in rows of at most 15 agents, with the lowest level at the bottom
     agents_per_row = 15
     nodes = []
@@ -74,7 +70,11 @@ def plot_network(model):
         ],
         columns=["x", "y", "x2", "y2"],
     )
+    return nodes, edges
 
+
+def draw_network(nodes, edges):
+    """Draw what get_network returned."""
     x = alt.X("x:Q", axis=None, scale=alt.Scale(padding=20))
     y = alt.Y("y:Q", axis=None, scale=alt.Scale(padding=20))
     edges_chart = (
@@ -105,18 +105,25 @@ def plot_network(model):
     solara.FigureAltair(chart)
 
 
-# Create initial model instance
-model = MultiLevelAllianceModel(scenario=AllianceScenario(n=50, rng=42))
+class NetworkPlot:
+    """The network of agents and alliances."""
 
-# Create the SolaraViz page. This will automatically create a server and display the
-# visualization elements in a web browser.
-# Display it using the following command in the example directory:
+    window = 1
+
+    def connect(self, model):
+        return lambda: get_network(model)
+
+    def draw(self, history):
+        draw_network(*history[-1])
+
+
+# Create the page. Display it using the following command in the example directory:
 # solara run app.py
 # It will automatically update and display any changes made to this file
-page = SolaraViz(
-    model,
-    components=[plot_network],
-    model_params=model_params,
+page = ThreadedViz(
+    lambda **params: MultiLevelAllianceModel(scenario=AllianceScenario(**params)),
+    [NetworkPlot()],
+    model_params,
     name="Alliance Formation Model",
 )
 page  # noqa

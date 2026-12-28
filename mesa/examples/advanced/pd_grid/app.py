@@ -5,12 +5,8 @@ Solara-based visualization for the Spatial Prisoner's Dilemma Model.
 import altair as alt
 
 from mesa.examples.advanced.pd_grid.model import PdGrid, PrisonersDilemmaScenario
-from mesa.visualization import (
-    Slider,
-    SolaraViz,
-    SpaceRenderer,
-    make_plot_component,
-)
+from mesa.experimental.threaded_viz import LinePlot, SpaceView, ThreadedViz
+from mesa.visualization import Slider
 from mesa.visualization.components import AgentPortrayalStyle
 
 
@@ -44,24 +40,14 @@ model_params = {
 }
 
 
-# Create plot for tracking cooperating agents over time
-plot_component = make_plot_component("Cooperating_Agents", backend="altair", grid=True)
-
-# Initialize model
-initial_model = PdGrid(scenario=PrisonersDilemmaScenario(rng=42))
-# Create grid and agent visualization component using Altair
-renderer = (
-    SpaceRenderer(initial_model, backend="altair")
-    .setup_agents(pd_agent_portrayal)
-    .render()
-)
-
 # Create visualization with all components
-page = SolaraViz(
-    model=initial_model,
-    renderer=renderer,
-    components=[plot_component],
-    model_params=model_params,
+page = ThreadedViz(
+    lambda **params: PdGrid(scenario=PrisonersDilemmaScenario(**params)),
+    [
+        SpaceView(pd_agent_portrayal, backend="altair"),
+        LinePlot("cooperating_agents"),
+    ],
+    model_params,
     name="Spatial Prisoner's Dilemma",
 )
 page  # noqa B018

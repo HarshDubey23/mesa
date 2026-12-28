@@ -2,17 +2,9 @@ import math
 
 import solara
 
-from mesa.examples.basic.virus_on_network.model import (
-    State,
-    VirusOnNetwork,
-    number_infected,
-)
-from mesa.visualization import (
-    Slider,
-    SolaraViz,
-    SpaceRenderer,
-    make_plot_component,
-)
+from mesa.examples.basic.virus_on_network.model import State, VirusOnNetwork
+from mesa.experimental.threaded_viz import LinePlot, SpaceView, ThreadedViz
+from mesa.visualization import Slider
 from mesa.visualization.components import AgentPortrayalStyle
 
 
@@ -25,14 +17,18 @@ def agent_portrayal(agent):
     return AgentPortrayalStyle(color=node_color_dict[agent.state], size=20)
 
 
-def get_resistant_susceptible_ratio(model):
-    ratio = model.resistant_susceptible_ratio
-    ratio_text = r"$\infty$" if ratio is math.inf else f"{ratio:.2f}"
-    infected_text = str(number_infected(model))
+class ResistantSusceptibleRatio:
+    window = 1
 
-    return solara.Markdown(
-        f"Resistant/Susceptible Ratio: {ratio_text}<br>Infected Remaining: {infected_text}"
-    )
+    def connect(self, model):
+        return lambda: (model.resistant_susceptible_ratio, model.infected)
+
+    def draw(self, history):
+        ratio, infected = history[-1]
+        ratio_text = r"$\infty$" if ratio is math.inf else f"{ratio:.2f}"
+        solara.Markdown(
+            f"Resistant/Susceptible Ratio: {ratio_text}<br>Infected Remaining: {infected}"
+        )
 
 
 model_params = {
@@ -93,48 +89,27 @@ model_params = {
 }
 
 
-def post_process_lineplot(chart):
-    chart = chart.properties(
-        width=400,
-        height=400,
-    ).configure_legend(
-        strokeColor="black",
-        fillColor="#ECE9E9",
-        orient="right",
-        cornerRadius=5,
-        padding=10,
-        strokeWidth=1,
-    )
-    return chart
-
-
-model1 = VirusOnNetwork(rng=42)
-renderer = (
-    SpaceRenderer(model1, backend="altair")
-    .setup_structure(  # Do this to draw the underlying network and customize it
-        node_kwargs={"color": "black", "filled": False, "strokeWidth": 5},
-        edge_kwargs={"strokeDash": [6, 1]},
-    )
-    .setup_agents(agent_portrayal)
-)
-
-renderer.render()
-
-# Plot components can also be in altair and support post_process
-StatePlot = make_plot_component(
-    {"Infected": "red", "Susceptible": "green", "Resistant": "gray"},
-    backend="altair",
-    post_process=post_process_lineplot,
-)
-
-page = SolaraViz(
-    model1,
-    renderer,
-    components=[
-        StatePlot,
-        get_resistant_susceptible_ratio,
+page = ThreadedViz(
+    VirusOnNetwork,
+    [
+        SpaceView(
+            agent_portrayal,
+            backend="altair",
+            # Do this to customize the underlying network
+            structure={
+                "node_kwargs": {"color": "black", "filled": False, "strokeWidth": 5},
+                "edge_kwargs": {"strokeDash": [6, 1]},
+            },
+        ),
+        LinePlot(
+            "infected",
+            "susceptible",
+            "resistant",
+            colors=["red", "green", "gray"],
+        ),
+        ResistantSusceptibleRatio(),
     ],
-    model_params=model_params,
+    model_params,
     name="Virus Model",
 )
 page  # noqa
