@@ -7,6 +7,7 @@ import time
 
 import ipyvuetify as vw
 import networkx as nx
+import pyarrow as pa
 import pytest
 import solara
 
@@ -294,7 +295,7 @@ class Sum:
 class Page:
     """A rendered ThreadedViz, used through its buttons."""
 
-    def __init__(self, make_model=Walkers, *components, model_params=None):
+    def __init__(self, make_model=Walkers, *components, **kwargs):
         """Render the page and wait for the first entry."""
         self.models = []
 
@@ -302,7 +303,7 @@ class Page:
             self.models.append(make_model(**params))
             return self.models[-1]
 
-        page = ThreadedViz(make, components or [Sum()], model_params, play_interval=0)
+        page = ThreadedViz(make, components or [Sum()], play_interval=0, **kwargs)
         # The layout is what shows the sidebar
         page = solara.AppLayout(children=[page])
         _, self.rc = solara.render(page, handle_error=False)
@@ -450,19 +451,86 @@ def test_reset_while_playing(make_page):
     wait_until(lambda: page.time == 0, timeout=4)
 
 
-def test_a_new_parameter_waits_for_a_reset(make_page):
-    """The page ends with the last step, and Reset starts a new model."""
-    slider = {"type": "SliderInt", "label": "Stop", "value": 3, "min": 1, "max": 9}
-    page = make_page(model_params={"stop_at": slider, "step_time": 0})
-    page.rc.find(vw.Slider).widget.v_model = 5
-    page.play_to_the_end()
-    assert page.time == 3
-    assert page.button("Step").disabled
+class Growing(Model):
+    """Something that grows by ``rate`` in each step."""
+
+    def __init__(self, rate=1, size=0):
+        """Create the model."""
+        super().__init__(rng=1)
+        self.rate, self.size = rate, size
+
+    def step(self):
+        """Grow."""
+        self.size += self.rate
+
+
+@pytest.mark.parametrize("queue_size", [1, 4])
+def test_a_live_parameter_is_like_a_change_between_two_runs(queue_size):
+    """The entries are those of a script that sets the attribute at the same time."""
+    plot = LinePlot("rate", "size")
+    run = ModelRun(Growing, [plot], queue_size, live_params=["rate"])
+    close = run.start()
+    for step in range(20):
+        run.take()
+        if step == 5:
+            run.set_parameter("rate", 3)
+    close()
+    page = pa.Table.from_batches(run.history[0]).to_pylist()
+
+    model, script = Growing(), []
+    changed_at = next(row["time"] for row in page if row["rate"] == 3)
+    for step in range(20):
+        model.run_until(step)
+        if step == changed_at:
+            model.rate = 3
+        script.append({"time": step, "rate": model.rate, "size": model.size})
+    assert page == script
+    assert 5 < changed_at <= 5 + queue_size + 1
+
+
+def test_parameters_on_the_page(make_page):
+    """All work before the first step, and then only the live ones until a reset."""
+    params = {
+        "rate": {"type": "SliderInt", "label": "Rate", "value": 1, "min": 1, "max": 9},
+        "size": {"type": "SliderInt", "label": "Size", "value": 0, "min": 0, "max": 9},
+    }
+    page = make_page(
+        Growing, LinePlot("size"), model_params=params, live_params=["rate"]
+    )
+
+    def slider(label):
+        return next(
+            s for s in page.rc.find(vw.Slider).widgets if s.label.startswith(label)
+        )
+
+    slider("Size").v_model = 5
+    wait_until(lambda: len(page.models) == 2 and page.time == 0)
+    assert not slider("Size").disabled
+
+    page.click("Step")
+    page.wait_for_time(1)
+    assert page.models[-1].size >= 6
+    assert slider("Size").disabled
+    assert not slider("Rate").disabled
+    slider("Rate").v_model = 3
+    for step in range(2, 9):
+        page.click("Step")
+        page.wait_for_time(step)
+    assert page.models[-1].rate == 3
+    assert len(page.models) == 2
 
     page.click("Reset")
     page.wait_for_time(0)
-    page.play_to_the_end()
-    assert page.time == 5
+    assert not slider("Size").disabled
+
+
+def test_a_live_parameter_has_to_be_an_attribute():
+    """Setting it would otherwise do nothing, without an error."""
+    run = ModelRun(Walkers, [], live_params=["speed"])
+    close = run.start()
+    assert not run.take()
+    close()
+    assert "speed" in str(run.error)
 
 
 def test_an_error_is_shown_on_the_page(make_page):

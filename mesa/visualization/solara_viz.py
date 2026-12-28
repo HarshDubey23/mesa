@@ -962,7 +962,7 @@ def _check_model_params(model_or_func, model_params):
 
 
 @solara.component
-def UserInputs(user_params, on_change=None):
+def UserInputs(user_params, on_change=None, disabled=()):
     """Initialize user inputs for configurable model parameters.
 
     Currently supports :class:`solara.SliderInt`, :class:`solara.SliderFloat`,
@@ -971,6 +971,7 @@ def UserInputs(user_params, on_change=None):
     Args:
         user_params: Dictionary with options for the input, including label, min and max values, and other fields specific to the input type.
         on_change: Function to be called with (name, value) when the value of an input changes.
+        disabled: Names of the inputs that can't be changed now.
     """
     for name, options in user_params.items():
 
@@ -988,6 +989,7 @@ def UserInputs(user_params, on_change=None):
                 min=options.min,
                 max=options.max,
                 step=options.step,
+                disabled=name in disabled,
             )
             continue
 
@@ -1002,6 +1004,7 @@ def UserInputs(user_params, on_change=None):
                 min=options.get("min"),
                 max=options.get("max"),
                 step=options.get("step"),
+                disabled=name in disabled,
             )
         elif input_type == "SliderFloat":
             solara.SliderFloat(
@@ -1011,6 +1014,7 @@ def UserInputs(user_params, on_change=None):
                 min=options.get("min"),
                 max=options.get("max"),
                 step=options.get("step"),
+                disabled=name in disabled,
             )
         elif input_type == "Select":
             solara.Select(
@@ -1018,12 +1022,14 @@ def UserInputs(user_params, on_change=None):
                 value=options.get("value"),
                 on_value=change_handler,
                 values=options.get("values"),
+                disabled=name in disabled,
             )
         elif input_type == "Checkbox":
             solara.Checkbox(
                 label=label,
                 on_value=change_handler,
                 value=options.get("value"),
+                disabled=name in disabled,
             )
 
         elif input_type == "InputText":
@@ -1046,6 +1052,7 @@ def UserInputs(user_params, on_change=None):
                 label=label,
                 on_value=input_change_handler,
                 value=str(options.get("value")),
+                disabled=name in disabled,
             )
         else:
             raise ValueError(f"{input_type} is not a supported input type")
