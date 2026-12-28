@@ -222,16 +222,34 @@ def test_space_is_garbage_collected(kind):
 
 
 @pytest.mark.parametrize("kind", ["voronoi", *NETWORKS])
-def test_empty_is_a_normal_attribute_outside_grids(kind):
+def test_no_empty_layer_outside_grids(kind):
     """Networks and Voronoi grids have no layer for empty cells yet."""
     space = SPACES[kind]()
     assert space.property_layers == {}
-    cell = next(iter(space))
-    agent = CellAgent(Model(rng=42))
-    agent.cell = cell
-    assert not cell.empty
     with pytest.raises(ValueError, match="conflicts with"):
         space.create_property_layer("empty")
+
+
+def test_empty_follows_the_agents_and_is_read_only(space):
+    """Only agents that enter or leave a cell change cell.empty, also in a copy."""
+    for current in [space, *_copies(space)]:
+        cell = next(iter(current))
+        model = Model(rng=42)
+        first, second = CellAgent(model), CellAgent(model)
+        for agent, target, empty in [
+            (first, None, True),
+            (first, cell, False),
+            (second, cell, False),
+            (first, None, False),
+            (second, None, True),
+        ]:
+            agent.cell = target
+            with pytest.raises(AttributeError, match=r"'empty'.*no setter"):
+                cell.empty = not empty
+            assert cell.empty == empty
+            assert (cell in current.empties) == empty
+            if "empty" in current.property_layers:
+                assert current.empty[cell.layer_index] == empty
 
 
 def test_layer_index(space):

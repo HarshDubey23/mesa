@@ -223,7 +223,9 @@ class Grid(DiscreteSpace[T]):
             cell.layer_index = coord  # a layer has the dimensions of the grid
         self._celllist = list(self._cells.values())
         self._connect_cells()
-        self.create_property_layer("empty", default_value=True, dtype=bool)
+        self.create_property_layer(
+            "empty", default_value=True, dtype=bool, read_only=True
+        )
 
     def _set_cell_constants(self) -> None:
         """Tell the cells what they need to know about the grid.

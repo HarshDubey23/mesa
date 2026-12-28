@@ -341,6 +341,18 @@ target = cell.position + step
 
 - Ref: [PR #4604](https://github.com/mesa/mesa/pull/4604)
 
+### `Cell.empty` is read-only
+`cell.empty` can no longer be assigned. It says whether the cell holds agents, so only agents that enter or leave the cell change it. A cell that was marked as taken with `cell.empty = False` was missing from `grid.empties`, but `grid.select_random_empty_cell()` could still return it. To close a cell, use a property layer of your own. If your cell class has its own `add_agent` or `remove_agent`, call the method of the parent class there instead of setting `empty`.
+
+```python
+# Old
+cell.empty = False
+
+# New
+grid.create_property_layer("closed", default_value=False, dtype=bool)
+cell.closed = True
+```
+
 ### Grid cell positions are cell centers
 `Cell.position` of a cell in an `OrthogonalMooreGrid` or `OrthogonalVonNeumannGrid` is now the center of the cell instead of its corner. Cell `(5, 5)` used to report `[5., 5.]` and now reports `[5.5, 5.5]`. This matches `HexGrid` and `VoronoiGrid`, which always reported centers, and it puts the position strictly inside the cell, so that `grid.find_nearest_cell(cell.position)` returns the same cell at any cell size. `cell.coordinate` is unchanged, and the position array of a grid cell can no longer be modified in place.
 

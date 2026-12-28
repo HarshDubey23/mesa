@@ -53,7 +53,6 @@ class Cell:
     __slots__ = [
         "__weakref__",
         "_agents",
-        "_empty",
         "_neighborhood_cache",
         "_neighborhood_radius1",
         "_position",  # physical position
@@ -73,13 +72,14 @@ class Cell:
     # references are weak, so the set doesn't keep the cells or their model alive.
     _cells_with_cache: ClassVar[WeakSet[Cell]] = WeakSet()
 
-    @property
-    def empty(self) -> bool:  # noqa: D102
-        return self._empty
+    # The "empty" layer of the space, if it has one. The space sets it on the class
+    # it makes for its cells, because users can read cell.empty but not change it.
+    _empty_layer: ClassVar[np.ndarray | None] = None
 
-    @empty.setter
-    def empty(self, value: bool) -> None:
-        self._empty = value
+    @property
+    def empty(self) -> bool:
+        """Whether the cell holds no agents."""
+        return not self._agents
 
     @property
     def position(self) -> np.ndarray:
@@ -119,7 +119,6 @@ class Cell:
         self._agents: list[
             CellAgent
         ] = []  # TODO:: change to AgentSet or weakrefs? (neither is very performant, )
-        self._empty: bool = True  # a freshly created cell holds no agents
         self.capacity: int | None = capacity
         self.random = random
         self._neighborhood_cache: dict[tuple[int, bool], CellCollection[Cell]] = {}
@@ -162,8 +161,8 @@ class Cell:
 
         self._agents.append(agent)
         # Only a change between empty and occupied updates the empty layer
-        if len(self._agents) == 1:
-            self.empty = False
+        if self._empty_layer is not None and len(self._agents) == 1:
+            self._empty_layer[self.layer_index] = False
 
     def remove_agent(self, agent: CellAgent) -> None:
         """Removes an agent from the cell.
@@ -177,8 +176,8 @@ class Cell:
         except ValueError as e:
             raise AgentMissingException(agent, self.coordinate) from e
 
-        if not self._agents:
-            self.empty = True
+        if self._empty_layer is not None and not self._agents:
+            self._empty_layer[self.layer_index] = True
 
     @property
     def is_empty(self) -> bool:

@@ -1510,7 +1510,7 @@ def test_property_layer_rejects_grid_instance_attribute_collision(method, reserv
     assert getattr(grid, reserved) is original
     assert set(grid.property_layers) == {"empty"}
     assert grid.cell_klass.property_layers == {"empty"}
-    assert grid._read_only_layers == set()
+    assert grid._read_only_layers == {"empty"}
     cell = grid.find_nearest_cell([1.2, 1.2])
     assert cell.coordinate == (1, 1)
     assert len(grid.empties) == 9
@@ -1620,15 +1620,17 @@ def test_copy_pickle_with_property_layers():
 
     grid2 = copy.deepcopy(grid)
     assert grid2._cells[(0, 0)].empty
-    grid2._cells[(0, 0)].empty = False
-    assert grid2._cells[(0, 0)].empty == grid2.property_layers["empty"][0, 0]
+    CellAgent(Model(rng=42)).cell = grid2._cells[(0, 0)]
+    assert not grid2._cells[(0, 0)].empty
+    assert not grid2.property_layers["empty"][0, 0]
 
     grid = OrthogonalMooreGrid(dimensions, torus=False, random=random.Random(42))
     dump = pickle.dumps(grid)
     grid2 = pickle.loads(dump)  # noqa: S301
     assert grid2._cells[(0, 0)].empty
-    grid2._cells[(0, 0)].empty = False
-    assert grid2._cells[(0, 0)].empty == grid2.property_layers["empty"][0, 0]
+    CellAgent(Model(rng=42)).cell = grid2._cells[(0, 0)]
+    assert not grid2._cells[(0, 0)].empty
+    assert not grid2.property_layers["empty"][0, 0]
 
 
 def test_read_only_property_layer_survives_pickle_and_deepcopy():
@@ -1889,7 +1891,7 @@ def test_property_layer_accessors_survive_copy_on_all_cells():
             assert restored.property_layers["sugar"][cell.coordinate] == 5.0, label
 
         cell = restored._cells[(2, 2)]
-        cell.empty = False
+        CellAgent(Model(rng=42)).cell = cell
         assert not restored.property_layers["empty"][2, 2], label
 
         # layers created after the round trip reach every cell as well
@@ -1954,7 +1956,7 @@ def test_custom_cell_klass_survives_copy_and_pickle(cell_klass):
         assert (
             restored.property_layers["sugar"] == grid.property_layers["sugar"] + 1
         ).all(), label
-        restored._cells[(2, 2)].empty = False
+        CellAgent(Model(rng=42)).cell = restored._cells[(2, 2)]
         assert not restored.property_layers["empty"][2, 2], label
 
         # and the restored grid can be pickled again

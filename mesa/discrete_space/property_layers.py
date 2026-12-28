@@ -243,5 +243,8 @@ class PropertyLayersMixin:
         if name in self._read_only_layers:
             setter = None
         accessor = property(getter, setter, doc=f"property_layer '{name}'")
+        accessor.__set_name__(self.cell_klass, name)  # for a clear error message
         setattr(self.cell_klass, name, accessor)
         self.cell_klass.property_layers.add(name)
+        if name == "empty":
+            self.cell_klass._empty_layer = array
