@@ -522,6 +522,27 @@ def test_parameters_on_the_page(make_page):
     assert not slider("Size").disabled
 
 
+@pytest.mark.parametrize(("moves", "expected"), [([5, 3], [1, 3]), ([5, 1], [1])])
+def test_only_the_last_new_value_is_set(moves, expected):
+    """A recorder keeps only that one too, so its data is enough to repeat the run."""
+    rates = []
+
+    class Watched(Growing):
+        def __setattr__(self, name, value):
+            if name == "rate":
+                rates.append(value)
+            super().__setattr__(name, value)
+
+    run = ModelRun(Watched, [])
+    for rate in moves:
+        run.set_parameter("rate", rate)
+    close = run.start()
+    run.take()
+    run.take()
+    close()
+    assert rates == expected
+
+
 def test_a_live_parameter_has_to_be_an_attribute():
     """Setting it would otherwise do nothing, without an error."""
     run = ModelRun(Walkers, [])

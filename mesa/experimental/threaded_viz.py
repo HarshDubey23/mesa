@@ -255,12 +255,16 @@ class ModelRun:
             # Everything at the current time has run then, and time hasn't moved yet
             model.observe("model", ModelSignals.TIME_ADVANCING, put_entry)
             while not model.stopped:
+                new_values = {}  # the last value of each, as a recorder keeps only that
                 while not self._new_values.empty():
                     name, value = self._new_values.get()
-                    getattr(model, name)  # setting it would hide that nothing uses it
-                    model.schedule_event(
-                        setattr, at=model.time, function_args=[model, name, value]
-                    )
+                    new_values[name] = value
+                for name, value in new_values.items():
+                    # getattr, because setting it would hide that nothing uses it
+                    if getattr(model, name) != value:
+                        model.schedule_event(
+                            setattr, at=model.time, function_args=[model, name, value]
+                        )
                 model.run_for(1)
             put_entry()  # time doesn't move on from the last state
         except Exception as error:
