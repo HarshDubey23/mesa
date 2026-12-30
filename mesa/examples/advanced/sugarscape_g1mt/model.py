@@ -5,18 +5,12 @@ import numpy as np
 import mesa
 from mesa.discrete_space import OrthogonalVonNeumannGrid
 from mesa.examples.advanced.sugarscape_g1mt.agents import Trader
+from mesa.experimental.data_collection import Recorder
 from mesa.experimental.scenarios import Scenario
+from mesa.time import Schedule
 
 
 # Helper Functions
-def flatten(list_of_lists):
-    """
-    helper function for model datacollector for trade price
-    collapses agent price list into one list
-    """
-    return [item for sublist in list_of_lists for item in sublist]
-
-
 def geometric_mean(list_of_prices):
     """
     find the geometric mean of a list of prices
@@ -67,15 +61,19 @@ class SugarscapeG1mt(mesa.Model):
         self.grid = OrthogonalVonNeumannGrid(
             (self.width, self.height), torus=False, random=self.random
         )
-        # initiate datacollector
-        self.datacollector = mesa.DataCollector(
-            model_reporters={
-                "#Traders": "n_traders",
-                "Trade Volume": lambda m: sum(len(a.trade_partners) for a in m.agents),
-                "Price": "price",
-                "Price Spread": "price_spread",
-            },
-            agent_reporters={"Trade Network": "trade_partners"},
+        # The trades of the last step, with a row for each trade
+        self.trades = self.states.track_table(
+            "trades",
+            ["trader", "partner", "price"],
+            clear_schedule=Schedule(interval=1),
+            schema={"trader": int, "partner": int, "price": float},
+        )
+        self.data_recorder = Recorder(self)
+        self.data_recorder.record(self.trades)
+        self.data_recorder.record(
+            self.states.track_model(
+                "model_data", ["n_traders", "trade_volume", "price", "price_spread"]
+            )
         )
 
         # read in landscape file from supplementary material
@@ -134,7 +132,6 @@ class SugarscapeG1mt(mesa.Model):
         self.agents.shuffle_do("step")
         if self.enable_trade:
             self.agents.shuffle_do("trade_with_neighbors")
-        self.datacollector.collect(self)
 
     @property
     def n_traders(self):
@@ -142,11 +139,16 @@ class SugarscapeG1mt(mesa.Model):
         return len(self.agents)
 
     @property
+    def trade_volume(self):
+        """Number of trades in the last step."""
+        return len(self.trades.data)
+
+    @property
     def price(self):
         """Geometric mean of the prices of the last step."""
-        return geometric_mean(flatten([a.prices for a in self.agents]))
+        return geometric_mean([trade["price"] for trade in self.trades.data])
 
     @property
     def price_spread(self):
         """Standard deviation of the logarithm of the prices of the last step."""
-        return price_spread(flatten([a.prices for a in self.agents]))
+        return price_spread([trade["price"] for trade in self.trades.data])

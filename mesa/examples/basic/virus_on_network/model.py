@@ -2,10 +2,10 @@ import math
 
 import networkx as nx
 
-import mesa
 from mesa import Model
 from mesa.discrete_space import CellCollection, Network
 from mesa.examples.basic.virus_on_network.agents import State, VirusAgent
+from mesa.experimental.data_collection import Recorder
 from mesa.experimental.scenarios import Scenario
 
 
@@ -69,13 +69,12 @@ class VirusOnNetwork(Model):
 
         self.initial_outbreak_size = min(scenario.initial_outbreak_size, num_nodes)
 
-        self.datacollector = mesa.DataCollector(
-            {
-                "Infected": number_infected,
-                "Susceptible": number_susceptible,
-                "Resistant": number_resistant,
-                "R over S": self.resistant_susceptible_ratio,
-            }
+        self.data_recorder = Recorder(self)
+        self.data_recorder.record(
+            self.states.track_model(
+                "model_data",
+                ["infected", "susceptible", "resistant", "resistant_susceptible_ratio"],
+            )
         )
 
         VirusAgent.create_agents(
@@ -97,8 +96,7 @@ class VirusOnNetwork(Model):
         for a in infected_nodes.agents:
             a.state = State.INFECTED
 
-        self.datacollector.collect(self)
-
+    @property
     def resistant_susceptible_ratio(self):
         try:
             return number_state(self, State.RESISTANT) / number_state(
@@ -113,5 +111,3 @@ class VirusOnNetwork(Model):
         infected = self.agents.select(lambda a: a.state is State.INFECTED)
         infected.shuffle_do("try_to_infect_neighbors")
         self.agents.shuffle_do("step")
-        # collect data
-        self.datacollector.collect(self)
