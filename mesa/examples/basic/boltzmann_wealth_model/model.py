@@ -8,7 +8,6 @@ when they occupy the same cell.
 """
 
 from mesa import Model
-from mesa.datacollection import DataCollector
 from mesa.discrete_space import OrthogonalMooreGrid
 from mesa.examples.basic.boltzmann_wealth_model.agents import MoneyAgent
 from mesa.experimental.data_collection import Recorder
@@ -34,7 +33,7 @@ class BoltzmannWealth(Model):
     Attributes:
         num_agents (int): Number of agents in the model
         grid (OrthogonalMooreGrid): The space in which agents move
-        datacollector (DataCollector): Collects and stores model data
+        data_recorder (Recorder): Records and stores model data
     """
 
     def __init__(self, scenario: BoltzmannScenario = BoltzmannScenario):
@@ -50,32 +49,23 @@ class BoltzmannWealth(Model):
             (scenario.width, scenario.height), random=self.random
         )
 
-        self.recorder = Recorder(self)
-        self.recorder.record(
+        self.data_recorder = Recorder(self)
+        self.data_recorder.record(
             self.states.track_agents(self.agents, "agent_data", "wealth")
         )
-        self.recorder.record(
-            self.states.track_model("model_data", "gini"),
+        self.data_recorder.record(
+            self.states.track_model("inequality", "gini"),
             schedule=Schedule(interval=2, start=4),
         )
 
-        # Set up data collection
-        self.states.track_model("inequality", "gini")
-        self.datacollector = DataCollector(
-            model_reporters={"Gini": "gini"},
-            agent_reporters={"Wealth": "wealth"},
-        )
         MoneyAgent.create_agents(
             self,
             self.num_agents,
             self.random.choices(self.grid.all_cells.cells, k=self.num_agents),
         )
 
-        self.datacollector.collect(self)
-
     def step(self):
         self.agents.shuffle_do("step")  # Activate all agents in random order
-        self.datacollector.collect(self)  # Collect data
 
     @property
     def gini(self):

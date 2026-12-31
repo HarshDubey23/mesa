@@ -46,6 +46,11 @@ from mesa.examples.basic.virus_on_network.model import VirusScenario
 from mesa.visualization.utils import get_plot_data
 
 
+def recorded(model, name):
+    """Return what the model has recorded in a dataset."""
+    return model.data_recorder.datasets[name].to_pandas()
+
+
 @pytest.mark.parametrize(
     ("app", "make_model"),
     [
@@ -171,11 +176,9 @@ def test_schelling_pct_similar():
         SchellingAgent(model, model.grid[coordinate], agent_type)
 
     model.agents.do("assign_state")
-    model.datacollector.collect(model)
 
     # 4 of the 6 neighbors have the same type
-    pct_similar = model.datacollector.model_vars["pct_similar"][-1]
-    assert pct_similar == pytest.approx(100 * 4 / 6)
+    assert model.pct_similar == pytest.approx(100 * 4 / 6)
 
 
 def test_schelling_homophily_slider_aligns_with_default():
@@ -204,9 +207,7 @@ def test_virus_on_network_reproducibility():
 
     first.run_for(10)
     second.run_for(10)
-    assert first.datacollector.get_model_vars_dataframe().equals(
-        second.datacollector.get_model_vars_dataframe()
-    )
+    assert recorded(first, "infection").equals(recorded(second, "infection"))
 
 
 def test_virus_on_network_spreads_from_start_of_tick():
@@ -327,7 +328,7 @@ def test_pd_grid_shows_cooperation_by_default():
     model = PdGrid(scenario=PrisonersDilemmaScenario(rng=42))
     model.run_for(40)
 
-    cooperating = model.datacollector.get_model_vars_dataframe()["Cooperating_Agents"]
+    cooperating = recorded(model, "cooperation")["cooperating_agents"]
     assert cooperating.iloc[-1] > 0.5 * len(model.agents)
 
 
@@ -392,11 +393,10 @@ def test_wolf_sheep_grass_disabled():
     model = WolfSheep(scenario=WolfSheepScenario(grass=False, rng=42))
     for _ in range(10):
         model.run_for(1)
-    df = model.datacollector.get_model_vars_dataframe()
+    model.stop()  # this also records the last step
+    df = recorded(model, "population")
     assert df.shape[0] == 11
-    assert "Grass" not in df.columns
-    assert "Wolves" in df.columns
-    assert "Sheep" in df.columns
+    assert list(df.columns) == ["time", "n_wolves", "n_sheep"]
 
 
 @pytest.mark.parametrize("grass_regrowth_time", [1, 2])
@@ -469,7 +469,7 @@ def test_epstein_defaults_show_outbursts():
     model = EpsteinCivilViolence(scenario=EpsteinScenario(rng=42))
     model.run_for(60)
 
-    active = model.datacollector.get_model_vars_dataframe()["active"][20:]
+    active = recorded(model, "citizens")["ACTIVE"][20:]
     assert active.max() > 40
     assert active.min() < 10
 
@@ -501,7 +501,7 @@ def test_epstein_max_iterations(max_iters):
 
     assert model.time == max_iters
     assert model.stopped
-    assert len(model.datacollector.get_model_vars_dataframe()) == max_iters + 1
+    assert len(recorded(model, "citizens")) == max_iters + 1
 
 
 def test_epstein_movement_off_keeps_agents_in_place():
@@ -655,8 +655,8 @@ def test_sugarscape_trade_until_equilibrium(resources_a, resources_b, expected_t
             b.calculate_MRS(b.sugar, b.spice)
         )
 
-    assert len(a.prices) == expected_trades
-    assert a.trade_partners == [b.unique_id] * expected_trades
+    trades = [(row["trader"], row["partner"]) for row in model.trades.data]
+    assert trades == [(a.unique_id, b.unique_id)] * expected_trades
     assert a.sugar + b.sugar == total_sugar
     assert a.spice + b.spice == total_spice
 
@@ -833,5 +833,5 @@ def test_sugarscape_price_is_nan_without_trades():
     """With trading off there are no prices, so the price and its spread are NaN."""
     model = SugarscapeG1mt(scenario=SugarScapeScenario(rng=42, enable_trade=False))
     model.run_for(3)
-    prices = model.datacollector.get_model_vars_dataframe()[["Price", "Price Spread"]]
+    prices = recorded(model, "market")[["price", "price_spread"]]
     assert prices.isna().all(axis=None)

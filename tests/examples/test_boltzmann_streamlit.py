@@ -3,6 +3,7 @@
 import runpy
 import sys
 
+import numpy as np
 import pytest
 
 from mesa.examples.basic.boltzmann_wealth_model import model as wealth_model
@@ -26,8 +27,11 @@ def test_streamlit_simulation_step_alignment(monkeypatch, mocker, num_ticks):
 
     assert model.time == num_ticks
     assert plotted["step"].tolist() == list(range(num_ticks + 1))
+    model.stop()  # this also records the last step
+    agents = model.data_recorder.datasets["agent_data"].to_pandas()
+    wealth = [w.to_numpy() for _, w in agents.groupby("time")["wealth"]]
     assert plotted["gini"].tolist() == pytest.approx(
-        model.datacollector.model_vars["Gini"]
+        [np.abs(w[:, None] - w).mean() / (2 * w.mean()) for w in wealth]
     )
     assert streamlit.progress.return_value.progress.call_args.args[0] == 1.0
     assert streamlit.empty.return_value.text.call_args.args[0] == (
