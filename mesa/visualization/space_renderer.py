@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    import pyarrow as pa
     from matplotlib.colors import Colormap
 
     from mesa.visualization.components import PropertyLayerStyle
@@ -197,20 +198,26 @@ class SpaceRenderer:
         Args:
             model: The model to draw.
         """
+        frame = vars(model).get("_frame")
+        self.snapshot = (
+            self.read_last_snapshot(model) if frame is None else frame["space"]
+        )
+
+    def read_last_snapshot(self, model: mesa.Model) -> dict[str, pa.Table] | None:
+        """Return the agents and layers that were recorded last, or None without them."""
         self.start_recording(model)
-        self.snapshot = None
         if self._recorder is None:
-            return
+            return None
         snapshot = {}
         for name, details in self._recorder.summary()["datasets_detail"].items():
             if details["last_recorded"] is None:
-                return
+                return None
             table = self._recorder.datasets[name].to_arrow()
             # A snapshot without agents isn't stored, so these are from before that
             if table.num_rows and table["time"][0].as_py() < details["last_recorded"]:
                 table = table.slice(0, 0)
             snapshot[name] = table
-        self.snapshot = snapshot
+        return snapshot
 
     def _record(self, name, state):
         """Add the state to the model, and record it."""

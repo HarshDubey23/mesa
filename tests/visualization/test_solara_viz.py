@@ -45,9 +45,10 @@ from mesa.visualization.solara_viz import (
     _fit_plot_size,
     _validate_model_params,
     copy_renderer,
+    create_space_component,
 )
 from mesa.visualization.space_renderer import SpaceRenderer
-from mesa.visualization.utils import force_update, get_plot_data
+from mesa.visualization.utils import force_update, get_plot_data, update_counter
 
 
 class TestMakeUserInput(unittest.TestCase):  # noqa: D101
@@ -2319,6 +2320,68 @@ def test_use_threads_is_unlocked_when_model_stops_itself():
         assert not _use_threads_checkbox(rc).disabled
     finally:
         rc.close()
+
+
+def test_use_threads_draws_one_moment():
+    """The space, the plot and the time belong together, also if the model runs on."""
+
+    class CountingModel(mesa.Model):
+        def __init__(self):
+            super().__init__(rng=42)
+            self.count = 0.0
+            self.states.track_model("population", ["count"])
+            self.grid = OrthogonalMooreGrid((3, 3), random=self.random)
+            self.agent = CellAgent(self)
+            self.agent.cell = self.grid[(1, 1)]
+            self.agent.count = 0.0
+
+        def step(self):
+            self.count = self.agent.count = self.time
+
+    drawn = {"space": 0.0, "plot": 0.0}
+    pages = []
+
+    def portrayal(agent):
+        drawn["space"] = agent.count
+        time.sleep(0.05)  # the model runs on, before the plot is drawn
+        return AgentPortrayalStyle()
+
+    def keep_plot(ax):
+        drawn["plot"] = max(ax.lines[0].get_ydata(), default=0.0)
+
+    model = CountingModel()
+    renderer = SpaceRenderer(model).setup_agents(portrayal, "count")
+    plot = make_plot_component("population", post_process=keep_plot)
+
+    @solara.component
+    def Page():
+        ModelController(
+            solara.use_reactive(model),
+            renderer=solara.use_reactive(renderer),
+            play_interval=1,
+            use_threads=True,
+        )
+        ComponentsView([(create_space_component(renderer), 0), plot], model)
+        update_counter.get()
+        solara.use_effect(lambda: pages.append((drawn["space"], drawn["plot"])))
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        _button(rc, "▶").click()
+        deadline = time.monotonic() + 20
+        while len(pages) < 8 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        _button(rc, "❚❚").click()
+
+        # After a pause, the page shows what was recorded last
+        while pages[-1] != (model.time - 1,) * 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert pages[-1] == (model.time - 1,) * 2
+    finally:
+        rc.close()
+
+    assert len(pages) >= 8
+    assert all(space == plot for space, plot in pages)
 
 
 @pytest.mark.parametrize("backend", ["matplotlib", "altair"])

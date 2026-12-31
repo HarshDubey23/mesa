@@ -54,6 +54,7 @@ from mesa.visualization.utils import (
     check_altair_row_limit,
     force_update,
     get_marker_zoom,
+    read_frame,
     update_counter,
 )
 
@@ -691,9 +692,25 @@ def ModelController(
                     break
                 do_step()
                 if use_threads.value:
-                    visualization_pause_event.set()
+                    share_frame()
+            if use_threads.value and not (playing.value and running.value):
+                drop_frame()
         except Exception as e:
             show_step_error(e)
+
+    def share_frame():
+        """Give the page something new to draw, if it's done with the last frame."""
+        with step_lock:
+            if playing.value and not visualization_pause_event.is_set():
+                read_frame(model.value, None if renderer is None else renderer.value)
+                visualization_pause_event.set()
+
+    def drop_frame():
+        """Draw what was recorded last, now that the model doesn't play anymore."""
+        with step_lock:  # a loop that was paused can still be inside a step
+            frame = vars(model.value).pop("_frame", None)
+        if frame is not None:
+            force_update()
 
     async def step_without_threads():
         # Browsers (Pyodide) have no threads, so give control back between steps
@@ -713,8 +730,10 @@ def ModelController(
             try:
                 while playing.value and running.value:
                     visualization_pause_event.wait()
+                    if "_frame" in vars(model.value):
+                        force_update()
+                    # Not earlier, because the frame can't change while it's drawn
                     visualization_pause_event.clear()
-                    force_update()
 
             except Exception as e:
                 error_message.value = f"error in visualization: {e}"
@@ -733,6 +752,13 @@ def ModelController(
         solara.use_thread(  # noqa: RUF100  # noqa: SH102
             visualization_task,
             dependencies=[playing.value, running.value],
+            # Else Solara traces every line that this thread runs, to be able to stop
+            # it, and drawing takes twice as long
+            intrusive_cancel=False,
+        )
+        # Wake the thread up instead when the play ends, so that it can stop
+        solara.use_effect(  # noqa: RUF100  # noqa: SH102
+            lambda: visualization_pause_event.set, [playing.value, running.value]
         )
 
     @function_logger(__name__)
@@ -1190,4 +1216,5 @@ def copy_renderer(renderer: SpaceRenderer, model: Model):
 def ShowSteps(model):
     """Display the current step of the model."""
     update_counter.get()
-    return solara.Text(f"Time: {model.time}")
+    frame = vars(model).get("_frame")
+    return solara.Text(f"Time: {model.time if frame is None else frame['time']}")

@@ -16,6 +16,7 @@ from mesa.experimental.data_collection import ModelState, Recorder
 
 if TYPE_CHECKING:
     from mesa.model import Model
+    from mesa.visualization.space_renderer import SpaceRenderer
 
 # Matplotlib draws at 100 dpi by default, so one point is 100 / 72 pixels.
 _POINTS_TO_PIXELS = 100 / 72
@@ -239,5 +240,24 @@ def get_plot_data(
     if state not in plots:
         plots[state] = Recorder(model).record(found, name="plot")
 
-    history = plots[state].to_pandas().set_index("time")
-    return history[names].astype(float), measure
+    frame = vars(model).get("_frame")
+    history = plots[state].to_pandas() if frame is None else frame["plots"][state]
+    return history.set_index("time")[names].astype(float), measure
+
+
+def read_frame(model: Model, renderer: SpaceRenderer | None = None) -> None:
+    """Read all snapshots that the page draws next, while the model stands still.
+
+    With "Use Threads" the model runs on while the page is drawn. If every component
+    then read the recorders itself, each of them would show another time.
+
+    Args:
+        model: The model on the page. The components find the frame there.
+        renderer: The renderer of its space.
+    """
+    plots = vars(model).get("_plot_data", {})
+    vars(model)["_frame"] = {
+        "time": model.time,
+        "plots": {state: data.to_pandas() for state, data in plots.items()},
+        "space": None if renderer is None else renderer.read_last_snapshot(model),
+    }
