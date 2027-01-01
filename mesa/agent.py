@@ -23,6 +23,7 @@ from mesa.agentset import (
     _is_per_agent_sequence,
     _resolve_per_agent_values,
     _unpack_arrow_column,
+    _WeakAgents,
 )
 
 
@@ -148,6 +149,7 @@ class Agent[M: Model]:
                     location._remove(self)
 
                 self._removed = True
+                _WeakAgents.leave_all(self)
 
     def step(self) -> None:
         """A single step of the agent."""

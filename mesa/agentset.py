@@ -666,6 +666,23 @@ class AbstractAgentSet[A: Agent](ABC, MutableSet[A]):
         ...
 
 
+class _WeakAgents(weakref.WeakKeyDictionary):
+    """The agents of an AgentSet, by weak reference."""
+
+    @staticmethod
+    def leave_all(agent: Agent) -> None:
+        """Take an agent out of every AgentSet, as happens when Python frees it.
+
+        Python knows all weak references to an agent. So this only takes time for the
+        sets that have the agent, and only when an agent is removed.
+        """
+        for ref in weakref.getweakrefs(agent):
+            # The callback that WeakKeyDictionary gives to its references
+            owner = (getattr(ref.__callback__, "__defaults__", None) or (None,))[0]
+            if isinstance(owner, weakref.ref) and isinstance(owner(), _WeakAgents):
+                ref.__callback__(ref)
+
+
 class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
     """A collection class that represents an ordered set of agents using weak references.
 
@@ -700,7 +717,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
             agents (Iterable[Agent]): An iterable of Agent objects to be included in the set.
             random (Random | None): The random number generator for this agent set.
         """
-        self._agents = weakref.WeakKeyDictionary(dict.fromkeys(agents))
+        self._agents = _WeakAgents(dict.fromkeys(agents))
         if (len(self._agents) == 0) and random is None:
             warnings.warn(
                 "No Agents specified in creation of AgentSet and no random number generator specified. "
@@ -784,7 +801,7 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
 
         This is a private method primarily used internally by other methods like select, shuffle, and sort.
         """
-        self._agents = weakref.WeakKeyDictionary(dict.fromkeys(agents))
+        self._agents = _WeakAgents(dict.fromkeys(agents))
         return self
 
     def do(self, method: str | Callable, *args, **kwargs) -> AgentSet[A]:

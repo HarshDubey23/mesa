@@ -1141,3 +1141,39 @@ def test_agentset_select_falsey_callable(agentset_class):
     assert not eligible
     assert len(agentset.select(eligible)) == 0
     assert len(agentset.select()) == 10
+
+
+def test_removed_agent_leaves_every_agentset():
+    """A removed agent leaves all sets at once, also if something still refers to it."""
+    model = Model(rng=42)
+    herd = AgentTest.create_agents(model, 4)
+    agents = list(herd)
+    other = herd.select(at_most=2).shuffle(inplace=True)
+    own = weakref.WeakKeyDictionary({agents[0]: "a note"})
+
+    agents[0].remove()
+
+    assert list(herd) == agents[1:]
+    assert list(other) == [agents[1]]
+    assert len(herd) == 3
+    assert agents[0] not in herd
+    # Only the sets of Mesa change
+    assert own[agents[0]] == "a note"
+
+
+def test_removed_agent_does_not_act():
+    """An agent that is removed during shuffle_do doesn't act anymore."""
+    model = Model(rng=42)
+    herd = AgentTest.create_agents(model, 10)
+    agents = list(herd)
+    acted = []
+
+    def remove_the_others(agent):
+        acted.append(agent)
+        for other in agents:
+            if other is not agent:
+                other.remove()
+
+    herd.shuffle_do(remove_the_others)
+    assert list(herd) == acted
+    assert len(acted) == 1
