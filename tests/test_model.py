@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from mesa.agent import Agent, AgentSet
-from mesa.experimental.data_collection import AgentColumn
+from mesa.experimental.data_collection import AgentColumn, Recorder
 from mesa.experimental.mesa_signals import (
     ModelSignals,
     ObservableSignals,
@@ -869,3 +869,69 @@ def test_stop_from_time_observer_skips_due_event():
     assert model.stopped
     assert model.time == 2.0
     assert ran == []
+
+
+def test_run_next_event_runs_one_event_at_a_time():
+    """Events at the same time run one by one, and are recorded once, after the last."""
+
+    class CountingModel(Model):
+        def __init__(self):
+            super().__init__()
+            self.n = 0
+            self.data_recorder = Recorder(self)
+            self.data_recorder.record(self.states.track_model("model_data", fields="n"))
+            self.schedule_event(self.count, at=0.5)
+            self.schedule_event(self.count, at=1)
+
+        def count(self):
+            self.n += 1
+
+        def step(self):
+            self.n += 10
+
+    model = CountingModel()
+    seen = []
+    for _ in range(4):
+        model.run_next_event()
+        seen.append((model.time, model.n))
+    # at time 1, the step goes before the other event, because of its priority
+    assert seen == [(0.5, 1), (1, 11), (1, 12), (2, 22)]
+
+    rows = model.data_recorder.datasets["model_data"].to_pandas()
+    assert rows.to_numpy().tolist() == [[0, 0], [1, 12]]
+
+    model.run_until(3)
+    assert (model.time, model.n) == (3, 32)
+
+
+def test_run_next_event_without_events():
+    """Nothing happens if no event is scheduled, and cancelled events don't count."""
+    model = Model()
+    model._default_schedule.cancel()
+    model.schedule_event(model.stop, at=5).cancel()
+    model.run_next_event()
+    assert model.time == 0
+
+
+def test_run_next_event_on_a_stopped_or_running_model():
+    """The same rules hold as for run_for and run_until."""
+    model = Model()
+    model.schedule_event(model.run_next_event, at=0.5)
+    with pytest.raises(RuntimeError, match="already running"):
+        model.run_next_event()
+
+    model = Model()
+    model.schedule_event(model.stop, at=0.5)
+    model.run_next_event()
+    assert model.stopped
+    with pytest.raises(RuntimeError, match="stopped model"):
+        model.run_next_event()
+
+
+def test_run_next_event_in_a_copy():
+    """A copy continues with the next step of the original."""
+    model = Model()
+    model.run_for(2)
+    copied = copy.deepcopy(model)
+    copied.run_next_event()
+    assert (model.time, copied.time) == (2, 3)

@@ -282,19 +282,20 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             )
         self._user_step()
 
-    def _advance_time(self, until: float) -> None:
+    def _advance_time(self, until: float | None) -> None:
         """Advance time to the given point, processing events along the way.
 
         Logs an INFO message before and after the run, unless the run is refused.
 
         Args:
-            until: The time to advance to
+            until: The time to advance to, or None to run only the next event
 
         Raises:
             ValueError: If until is not a finite number.
             RuntimeError: If the model has been stopped, or is already running.
         """
-        check_time(until, "until")
+        if until is not None:
+            check_time(until, "until")
         # Two runs would share one event list and one clock, so events could run
         # late, twice or not at all, and time could go backwards
         if self._run_active:
@@ -307,7 +308,7 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 "Cannot advance a stopped model. model.stop() ends the run for "
                 "good; create a new model to run again."
             )
-        if until < self.time:
+        if until is not None and until < self.time:
             warnings.warn(
                 f"end time {until} is earlier than current time {self.time}",
                 RuntimeWarning,
@@ -315,10 +316,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
             )
             return
 
+        end = "the next event" if until is None else f"t={until}"
         _mesa_logger.info(
-            "t=%s running until t=%s",
+            "t=%s running until %s",
             self.time,
-            until,
+            end,
             extra={"model_time": self.time},
         )
 
@@ -339,8 +341,10 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 try:
                     event = event_list.peek_ahead()[0]
                 except IndexError:
+                    if until is None:
+                        break
                     event = None
-                due = event is not None and event.time <= until
+                due = event is not None and (until is None or event.time <= until)
                 target = event.time if due else until
 
                 # self._time is where the Observable model.time keeps its value;
@@ -366,11 +370,11 @@ class Model[A: Agent, S: Scenario](HasEmitters):
                 event.execute()
                 # a stop ends the run after the event that asked for it, so
                 # nothing still due at this time runs
-                if self._stop_requested:
+                if self._stop_requested or until is None:
                     break
 
             # Still part of the run, as handlers of the time change are called
-            if not self._stop_requested:
+            if not self._stop_requested and until is not None:
                 self._set_time(until)
         finally:
             self._run_active = False
@@ -382,9 +386,9 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         # Returning is a pause: only stop() ends the run, and logs that itself
         _mesa_logger.info(
-            "t=%s returned from running until t=%s",
+            "t=%s returned from running until %s",
             self.time,
-            until,
+            end,
             extra={"model_time": self.time},
         )
 
@@ -785,3 +789,19 @@ class Model[A: Agent, S: Scenario](HasEmitters):
 
         """
         self._advance_time(end_time)
+
+    def run_next_event(self) -> None:
+        """Run only the next event, and move time to the time of that event.
+
+        Other events at the same time don't run yet, so the model can be halfway
+        through a moment afterwards. ``run_for``, ``run_until`` or another call
+        continues from there. A recorder records the moment as usual, once all its
+        events have run.
+
+        If no event is scheduled, nothing happens.
+
+        Raises:
+            RuntimeError: If the model has been stopped, or is already running.
+
+        """
+        self._advance_time(None)
