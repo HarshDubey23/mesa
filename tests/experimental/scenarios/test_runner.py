@@ -967,6 +967,31 @@ def test_record_keeps_every_row_of_a_table_once(stop_at):
     assert output["trades"]["nr"] == list(range(1, (stop_at or 10) + 1))
 
 
+@pytest.mark.parametrize("clear_schedule", [None, Schedule(interval=3)])
+def test_record_keeps_every_row_if_the_model_clears_the_table(clear_schedule):
+    """Also if the model clears it at the end of a step, or twice at the same time."""
+
+    class ClearingModel(Model):
+        def __init__(self, scenario=None):
+            super().__init__(scenario=scenario)
+            self.trades = self.states.track_table(
+                "trades", "nr", clear_schedule=clear_schedule
+            )
+
+        def step(self):
+            for nr in ("a", "b", "c"):
+                self.trades.add_row({"nr": f"{nr}{self.time:.0f}"})
+                if nr == "a" or (nr == "b" and self.time % 2 == 0):
+                    self.trades.clear()
+            if self.time == 4:
+                self.trades.clear()
+
+    config = RunConfiguration(ClearingModel, until=4, record={"trades": None})
+    assert config(Scenario())["trades"]["nr"].to_pylist() == [
+        f"{nr}{step}" for step in range(1, 5) for nr in ("a", "b", "c")
+    ]
+
+
 def test_record_after_a_warm_up():
     """Recording starts when the model has been created."""
     output = _get_output({"market": Schedule(interval=5), "trades": None}, warm_up=5)

@@ -11,6 +11,7 @@ import warnings
 from collections.abc import Iterable, Mapping
 from concurrent.futures import BrokenExecutor, as_completed
 from enum import Enum
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -106,9 +107,9 @@ class RunConfiguration:
             record: the states of ``model.states`` to record, with the schedule for
                 each of them, so that the model doesn't need its own recorder. With
                 None as its schedule, a state is only recorded at the end of the run,
-                whenever that is. A table with a ``clear_schedule`` also takes None:
-                it is recorded whenever it is cleared and at the end, so that no
-                rows are lost.
+                whenever that is. A table with None is recorded each time before it
+                is cleared, by the model or by its ``clear_schedule``, and at the
+                end, so that every row is kept once.
         """
         # we need to avoid circular imports
         from mesa.model import Model  # noqa: PLC0415
@@ -166,7 +167,10 @@ class RunConfiguration:
                 would be recorded at other times than it is cleared
         """
         # Recorders import the model, which imports the scenarios
-        from mesa.experimental.data_collection import Recorder  # noqa: PLC0415
+        from mesa.experimental.data_collection import (  # noqa: PLC0415
+            Recorder,
+            TableState,
+        )
 
         if hasattr(model, self.data_recorder_attr_name):
             raise ValueError(
@@ -178,15 +182,14 @@ class RunConfiguration:
             if name not in model.states:
                 raise KeyError(f"the model has no state {name!r} to record")
             state = model.states[name]
-            if getattr(state, "clear_schedule", None) is None:
-                recorder.record(state, schedule=schedule)
-            elif schedule is None:
-                recorder.record(state, schedule=state._get_next_clears())
-            else:
+            if schedule is not None and getattr(state, "clear_schedule", None):
                 raise ValueError(
                     f"table {name!r} is recorded whenever it is cleared, so its "
                     "schedule in record must be None"
                 )
+            recorder.record(state, schedule=schedule)
+            if schedule is None and isinstance(state, TableState):
+                state._before_clear = partial(recorder._record_before_clear, name)
         setattr(model, self.data_recorder_attr_name, recorder)
 
     def run_model(self, model: Model) -> None:

@@ -531,6 +531,15 @@ class BaseRecorder(ABC):
                 time = self._align_time(recording, self.model.time)
                 self._store(name, recording, time, recording.state.take_snapshot(time))
 
+    def _record_before_clear(self, name: str) -> None:
+        """Record a table that is about to be cleared.
+
+        The table can be cleared more than once at the same time, so a later
+        snapshot of this time doesn't replace this one.
+        """
+        self.record_now(name)
+        self._recordings[name].last_time = None
+
     def _align_time(self, recording: _Recording, time: float) -> float:
         """Return the recording time that is the given time apart from rounding, if any.
 
