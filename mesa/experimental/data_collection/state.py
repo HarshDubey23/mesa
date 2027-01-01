@@ -5,6 +5,7 @@ from __future__ import annotations
 import abc
 import operator
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
 
 import numpy as np
@@ -673,6 +674,18 @@ class TableState(BaseState):
         """Start the schedule, from the current time on."""
         self.clear_schedule, self._next_clear = start_schedule(
             self.clear_schedule, model.time
+        )
+
+    def _get_next_clears(self) -> Schedule | None:
+        """Return the schedule for the times at which the table is still cleared."""
+        index, time = self._next_clear.index, self._next_clear.time
+        if time is None:
+            return None
+        count = self.clear_schedule.count
+        return replace(
+            self.clear_schedule,
+            start=time,
+            count=None if count is None else count - index,
         )
 
     def _find_next_clear(self, model: Model, time: float) -> ScheduleTime:

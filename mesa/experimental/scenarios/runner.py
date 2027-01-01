@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import math
 import random
 import traceback
@@ -25,6 +26,7 @@ from mesa.experimental.scenarios.exceptions import (
     TooManyFailuresException,
 )
 from mesa.experimental.scenarios.store import ID_COLUMNS, InMemoryStore, RunId
+from mesa.time import Schedule
 from mesa.utils import convert_numpy_scalar, normalize_count, resolve_at_most
 
 if TYPE_CHECKING:
@@ -50,6 +52,8 @@ def _describe_value(value: Any) -> Any:
         return repr(value)  # NaN isn't equal to itself
     if value is None or type(value) in (bool, int, float, str):
         return value
+    if isinstance(value, Schedule):
+        return {"Schedule": _describe_value(dataclasses.asdict(value))}
     if isinstance(value, Enum):
         return f"{type(value).__qualname__}.{value.name}"
     # Without the module, because that is __main__ in the script that is run
@@ -74,6 +78,9 @@ class RunConfiguration:
 
     """
 
+    # Also for a subclass that doesn't call super().__init__()
+    record: dict[str, Schedule | None] | None = None
+
     def __init__(
         self,
         model_class: type[Model],
@@ -82,6 +89,7 @@ class RunConfiguration:
         model_kwargs: dict[str, Any] | None = None,
         outcomes: str | list[str] | None = None,
         data_recorder_attr_name="data_recorder",
+        record: Mapping[str, Schedule | None] | None = None,
     ):
         """Initialize a RunConfiguration object.
 
@@ -95,6 +103,12 @@ class RunConfiguration:
             model_kwargs: any additional model keyword arguments
             outcomes: the outcomes to extract. If None, extract all outcomes.
             data_recorder_attr_name : the name of the data recorder attribute to use on the model
+            record: the states of ``model.states`` to record, with the schedule for
+                each of them, so that the model doesn't need its own recorder. With
+                None as its schedule, a state is only recorded at the end of the run,
+                whenever that is. A table with a ``clear_schedule`` also takes None:
+                it is recorded whenever it is cleared and at the end, so that no
+                rows are lost.
         """
         # we need to avoid circular imports
         from mesa.model import Model  # noqa: PLC0415
@@ -113,6 +127,7 @@ class RunConfiguration:
         # fixme:: this code leaves it to the user to set the attribute to which the recorder is assigned
         #   this is probably a a convention that needs to be pinned down explicitly on the model class
         self.data_recorder_attr_name = data_recorder_attr_name
+        self.record = None if record is None else dict(record)
 
         if isinstance(outcomes, str):
             outcomes = [outcomes]
@@ -142,6 +157,38 @@ class RunConfiguration:
             *self.model_args, scenario=scenario, **self.model_kwargs
         )
 
+    def start_recording(self, model: Model) -> None:
+        """Give the model a recorder for the states in ``record``.
+
+        Raises:
+            KeyError: if the model has no state with one of the names
+            ValueError: if the model already has its own recorder, or if a table
+                would be recorded at other times than it is cleared
+        """
+        # Recorders import the model, which imports the scenarios
+        from mesa.experimental.data_collection import Recorder  # noqa: PLC0415
+
+        if hasattr(model, self.data_recorder_attr_name):
+            raise ValueError(
+                f"{type(model).__name__} already has its own "
+                f"{self.data_recorder_attr_name}, so it can't be used with record"
+            )
+        recorder = Recorder(model)
+        for name, schedule in self.record.items():
+            if name not in model.states:
+                raise KeyError(f"the model has no state {name!r} to record")
+            state = model.states[name]
+            if getattr(state, "clear_schedule", None) is None:
+                recorder.record(state, schedule=schedule)
+            elif schedule is None:
+                recorder.record(state, schedule=state._get_next_clears())
+            else:
+                raise ValueError(
+                    f"table {name!r} is recorded whenever it is cleared, so its "
+                    "schedule in record must be None"
+                )
+        setattr(model, self.data_recorder_attr_name, recorder)
+
     def run_model(self, model: Model) -> None:
         """Run the model and stop it, so the run has an explicit end.
 
@@ -156,6 +203,13 @@ class RunConfiguration:
             )
         model.run_until(self.until)
         model.stop()
+
+    def _record_end(self, model: Model) -> None:
+        """Record what has no schedule, and the last rows of the tables."""
+        if names := [
+            name for name, when in (self.record or {}).items() if when is None
+        ]:
+            getattr(model, self.data_recorder_attr_name).record_now(names)
 
     def extract_output(self, model: Model) -> dict[str, pa.Table]:
         """Return the output of a run, as one Arrow table per outcome.
@@ -179,6 +233,8 @@ class RunConfiguration:
         """Run the scenario and extract output."""
         try:
             model = self.instantiate_model(scenario)
+            if self.record is not None:
+                self.start_recording(model)
         except Exception as e:
             raise ModelInstantiationException(
                 self.model_class, self.model_args, self.model_kwargs, scenario
@@ -186,6 +242,7 @@ class RunConfiguration:
 
         try:
             self.run_model(model)
+            self._record_end(model)
         except Exception as e:
             raise ModelRunException(
                 RunId(scenario.scenario_id, scenario.replication_id)

@@ -381,6 +381,7 @@ def test_describe_survives_json():
         },
         "until": 5,
         "data_recorder_attr_name": "data_recorder",
+        "record": None,
         "outcomes": None,
         "extra": "FailureOrigin.RUNNING",
     }

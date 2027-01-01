@@ -31,6 +31,7 @@ from mesa.experimental.data_collection import Dataset, Recorder
 from mesa.experimental.scenarios import (
     DiskStore,
     InMemoryStore,
+    ModelInstantiationException,
     RunConfiguration,
     Scenario,
     TooManyFailuresException,
@@ -39,6 +40,7 @@ from mesa.experimental.scenarios import (
 from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.runner import _is_mpi_executor, _safe_call
 from mesa.experimental.scenarios.store import InMemoryWriter, RunId
+from mesa.time import Schedule
 
 # Python 3.12 and 3.13 warn on Linux when a process pool forks, and pytest.warns
 # passes that warning on
@@ -915,3 +917,115 @@ def test_run_scenarios_disk_store_accepts_recorder_dataset_names(tmp_path):
     output = reloaded.retrieve_output(RunId(0, -1))
     for name in names:
         assert len(output[name]) == 3
+
+
+class _TradingModel(Model):
+    """A model without a recorder, that adds a trade in every step."""
+
+    def __init__(self, scenario=None, warm_up=0, stop_at=None):
+        super().__init__(scenario=scenario)
+        self.n_trades = 0
+        self.stop_at = stop_at
+        self.states.track_model("market", "n_trades")
+        self.trades = self.states.track_table(
+            "trades", "nr", clear_schedule=Schedule(interval=3)
+        )
+        if warm_up:
+            self.run_for(warm_up)
+
+    def step(self):
+        self.n_trades += 1
+        self.trades.add_row({"nr": self.n_trades})
+        if self.n_trades == self.stop_at:
+            self.stop()
+
+
+def _get_output(record, **model_kwargs):
+    config = RunConfiguration(
+        _TradingModel, until=10, model_kwargs=model_kwargs, record=record
+    )
+    return {name: table.to_pydict() for name, table in config(Scenario()).items()}
+
+
+def test_record_needs_no_recorder_in_the_model():
+    """The configuration decides which states to record, and when."""
+    output = _get_output({"market": Schedule(interval=5)})
+    assert output == {"market": {"time": [0, 5, 10], "n_trades": [0, 5, 10]}}
+
+
+@pytest.mark.parametrize(("stop_at", "end"), [(None, 10), (7, 7)])
+def test_record_without_a_schedule_only_records_the_end(stop_at, end):
+    """Also if the model stops itself earlier."""
+    output = _get_output({"market": None}, stop_at=stop_at)
+    assert output == {"market": {"time": [end], "n_trades": [end]}}
+
+
+@pytest.mark.parametrize("stop_at", [None, 9])
+def test_record_keeps_every_row_of_a_table_once(stop_at):
+    """A table is recorded before it's cleared, and at the end."""
+    output = _get_output({"trades": None}, stop_at=stop_at)
+    assert output["trades"]["nr"] == list(range(1, (stop_at or 10) + 1))
+
+
+def test_record_after_a_warm_up():
+    """Recording starts when the model has been created."""
+    output = _get_output({"market": Schedule(interval=5), "trades": None}, warm_up=5)
+    assert output["market"]["time"] == [5, 10]
+    assert output["trades"]["nr"] == [4, 5, 6, 7, 8, 9, 10]
+
+
+@pytest.mark.parametrize(
+    ("record", "error", "message"),
+    [
+        ({"wealth": None}, KeyError, "no state 'wealth'"),
+        ({"trades": Schedule(interval=5)}, ValueError, "must be None"),
+    ],
+)
+def test_record_raises_before_the_run(record, error, message):
+    """A mistake in ``record`` is found when the model has been created."""
+    with pytest.raises(ModelInstantiationException) as raised:
+        _get_output(record)
+    assert isinstance(raised.value.__cause__, error)
+    assert message in str(raised.value.__cause__)
+
+
+def test_record_with_a_recorder_in_the_model():
+    """It isn't clear which of the two should give the output."""
+
+    class RecordingModel(_TradingModel):
+        def __init__(self, scenario=None):
+            super().__init__(scenario=scenario)
+            self.data_recorder = Recorder(self)
+
+    config = RunConfiguration(RecordingModel, until=10, record={"market": None})
+    with pytest.raises(ModelInstantiationException) as raised:
+        config(Scenario())
+    assert "already has its own data_recorder" in str(raised.value.__cause__)
+
+
+def test_record_is_optional_in_a_subclass():
+    """A subclass with its own ``__init__`` doesn't have to call the original one."""
+
+    class OwnConfiguration(RunConfiguration):
+        def __init__(self):
+            pass
+
+        def instantiate_model(self, scenario):
+            return _TradingModel(scenario)
+
+        def run_model(self, model):
+            model.run_until(5)
+
+        def extract_output(self, model):
+            return {"trades": pa.table({"n": [model.n_trades]})}
+
+    assert OwnConfiguration()(Scenario())["trades"].to_pydict() == {"n": [5]}
+
+
+def test_describe_tells_schedules_apart():
+    """So that a sweep can't be resumed with another interval."""
+    every_5, every_10 = (
+        RunConfiguration(_TradingModel, until=10, record={"market": Schedule(n)})
+        for n in (5, 10)
+    )
+    assert every_5.describe() != every_10.describe()
