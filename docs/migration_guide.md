@@ -935,6 +935,77 @@ See the [`mesa.experimental.scenarios`](apis/experimental) API docs before porti
 
 - Ref: [PR #3325](https://github.com/mesa/mesa/pull/3325), background in [Issue #3134](https://github.com/mesa/mesa/issues/3134)
 
+### Collect data with a `Recorder`
+A `Recorder` replaces the `DataCollector`, which still works for now. You need one for `run_scenarios`, because it can't read a `DataCollector`. Say once what to record, in `__init__`. The recorder then reads it at every time unit, so you don't call `collect` anymore.
+
+```python
+# Old
+class MoneyModel(Model):
+    def __init__(self, n=10):
+        super().__init__()
+        MoneyAgent.create_agents(self, n)
+        self.datacollector = DataCollector(
+            model_reporters={"Total": lambda m: m.agents.agg("wealth", sum)},
+            agent_reporters={"Wealth": "wealth"},
+        )
+        self.datacollector.collect(self)
+
+    def step(self):
+        self.agents.shuffle_do("step")
+        self.datacollector.collect(self)
+
+model = MoneyModel()
+for _ in range(100):
+    model.step()
+model.datacollector.get_model_vars_dataframe()
+model.datacollector.get_agent_vars_dataframe()
+
+# New
+from mesa.experimental.data_collection import Recorder
+
+class MoneyModel(Model):
+    def __init__(self, n=10):
+        super().__init__()
+        MoneyAgent.create_agents(self, n)
+        self.data_recorder = Recorder(self)
+        self.data_recorder.record(
+            self.states.track_model("model_data", fields="total")
+        )
+        self.data_recorder.record(
+            self.states.track_agents(self.agents, "agent_data", fields="wealth")
+        )
+
+    @property
+    def total(self):
+        return self.agents.agg("wealth", sum)
+
+    def step(self):
+        self.agents.shuffle_do("step")
+
+model = MoneyModel()
+model.run_for(100)
+model.stop()
+model.data_recorder.datasets["model_data"].to_pandas()
+model.data_recorder.datasets["agent_data"].to_pandas()
+```
+
+| `DataCollector` | `Recorder` |
+| --- | --- |
+| A reporter that is a function, lambda or method | A property of the model or the agent. The column has the name of the property |
+| `agenttype_reporters={Wolf: ...}` | `track_agents(model.agents_by_type[Wolf], ...)`. Also use this if only some of your agents have the attribute, because a missing attribute raises an error |
+| `tables` and `add_table_row` | [`track_table`](apis/experimental) and `add_row` |
+| A reporter that returns a list or a dict | A table with a row for each item, because a cell holds a single value |
+| The index has the row number, or the step and the agent's id | The columns `time` and `unique_id` |
+
+Some numbers can change:
+
+- **The last row.** A moment is recorded when time moves on, so after `run_for(100)` there's no row for time 100 yet. Call `model.stop()` at the end of a run to get it.
+- **If you called `collect` at the start of `step`,** every row moves up by one. The row of time 1 used to hold the state before the step at time 1, and now holds the state after it.
+- **If something else happens at the same time as a step,** such as an event, the recorder reads the model after it. `collect` read it in the middle. So if you set a counter back to 0 after `collect`, record the total instead, and use `diff()` on the result.
+- **Whole numbers that become fractions.** The first value gives a column its type, so `0` followed by `0.5` raises a `TypeError`. Start at `0.0`, or use `schema={"total": float}`.
+
+The plots of `SolaraViz` still need a `DataCollector`.
+
 ### `mesa.space` removed
 The legacy `mesa.space` module and `agent.pos` are gone. Use `mesa.discrete_space` for grid and network models.
 
