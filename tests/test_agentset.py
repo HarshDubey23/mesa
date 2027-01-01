@@ -1161,6 +1161,22 @@ def test_removed_agent_leaves_every_agentset():
     assert own[agents[0]] == "a note"
 
 
+@pytest.mark.parametrize("keep", [True, False])
+def test_remove_agents_in_a_loop_over_the_set(keep):
+    """A removed agent is counted once and skipped, also if nothing refers to it."""
+    herd = AgentTest.create_agents(Model(rng=42), 6)
+    kept = list(herd) if keep else []
+    visited = []
+    for agent in herd:
+        visited.append(agent.unique_id)
+        for other in herd:
+            if other.unique_id in (agent.unique_id, agent.unique_id + 1):
+                other.remove()
+        assert len(herd) == len(list(herd)) == 6 - 2 * len(visited)
+    assert visited == [1, 3, 5]
+    assert len(kept) == (6 if keep else 0)
+
+
 def test_removed_agent_does_not_act():
     """An agent that is removed during shuffle_do doesn't act anymore."""
     model = Model(rng=42)

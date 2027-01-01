@@ -738,8 +738,15 @@ class AgentSet[A: Agent](AbstractAgentSet[A], Sequence[A]):
         return len(self._agents)
 
     def __iter__(self) -> Iterator[A]:
-        """Provide an iterator over the agents in the AgentSet."""
-        return self._agents.keys()
+        """Provide an iterator over the agents in the AgentSet.
+
+        An agent that is removed during the loop is skipped.
+        """
+        # Python 3.12 and 3.13 would count an agent that leaves during a loop over the
+        # dictionary itself twice: when it's removed, and when Python frees it
+        for ref in self._agents.keyrefs():
+            if ref in self._agents.data and (agent := ref()) is not None:
+                yield agent
 
     def __contains__(self, agent: A) -> bool:
         """Check if an agent is in the AgentSet. Can be used like `agent in agentset`."""
