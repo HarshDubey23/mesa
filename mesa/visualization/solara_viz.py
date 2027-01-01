@@ -55,6 +55,7 @@ from mesa.visualization.utils import (
     force_update,
     get_marker_zoom,
     record_model_states,
+    take_snapshots,
     update_counter,
 )
 
@@ -752,6 +753,8 @@ def ModelController(
                 running.value = not model.value.stopped
                 if not playing.value or not running.value:
                     break
+            with step_lock:
+                take_snapshots(model.value)
             if not use_threads.value:
                 force_update()
 
@@ -764,6 +767,8 @@ def ModelController(
                 running.value = not model.value.stopped
                 if not running.value:
                     break
+            with step_lock:
+                take_snapshots(model.value)
             force_update()
 
     def on_step_click():

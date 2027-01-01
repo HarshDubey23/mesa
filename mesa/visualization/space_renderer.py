@@ -36,7 +36,7 @@ from mesa.visualization.space_drawers import (
     VoronoiSpaceDrawer,
 )
 from mesa.visualization.space_snapshot import AgentRow, DrawnAgents, DrawnLayers
-from mesa.visualization.utils import _POINTS_TO_PIXELS
+from mesa.visualization.utils import _POINTS_TO_PIXELS, add_page_recorder
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
 HexGrid = mesa.discrete_space.HexGrid
@@ -187,6 +187,7 @@ class SpaceRenderer:
             self._record("agents", self._create_agents_state(f"_agents_{number}"))
         if self.property_layer_portrayal is not None:
             self._record("layers", DrawnLayers(f"_layers_{number}", self.space))
+        add_page_recorder(self._recorder, id(self))
 
     def use_last_snapshot(self, model: mesa.Model):
         """Draw what was recorded last, instead of the model as it is now.

@@ -210,8 +210,30 @@ def record_model_states(model: Model) -> dict[str, Dataset]:
     plots = vars(model).setdefault("_plot_data", {})
     for state in model.states:
         if isinstance(state, ModelState) and state.name not in plots:
-            plots[state.name] = Recorder(model).record(state, name="plot")
+            recorder = Recorder(model)
+            plots[state.name] = recorder.record(state, name="plot")
+            add_page_recorder(recorder, state.name)
     return plots
+
+
+def add_page_recorder(recorder: Recorder, key: str | int) -> None:
+    """Record the current time, and do so again each time before the page is drawn.
+
+    A recorder with the same key is replaced, for a renderer that is set up again.
+    """
+    vars(recorder.model).setdefault("_page_recorders", {})[key] = recorder
+    recorder.record_now()
+
+
+def take_snapshots(model: Model) -> None:
+    """Record what the page shows at the current time.
+
+    The page calls this after ``run_for``, when all events at that time have run. When
+    the model later leaves that time, the recorder replaces this snapshot. So a change
+    between two steps is in the history as well.
+    """
+    for recorder in vars(model).get("_page_recorders", {}).values():
+        recorder.record_now()
 
 
 def get_plot_data(

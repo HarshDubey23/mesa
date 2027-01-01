@@ -20,6 +20,7 @@ from solara.widgets import VegaLite
 import mesa
 from mesa.discrete_space import CellAgent, OrthogonalMooreGrid
 from mesa.experimental.scenarios import Scenario
+from mesa.time import Priority
 from mesa.visualization import command_console, make_plot_component
 from mesa.visualization.backends.altair_backend import AltairBackend
 from mesa.visualization.backends.matplotlib_backend import MatplotlibBackend
@@ -2539,3 +2540,57 @@ def test_components_view_passes_new_model_to_plain_function_component():
     current.value = second
     assert drawn[-1] is second
     rc.close()
+
+
+@pytest.mark.parametrize("render_interval", [1, 3])
+def test_page_shows_the_current_time(render_interval):
+    """After a step, the plot and the space both show the model as it is now."""
+
+    class Growing(mesa.Model):
+        def __init__(self, rng=None):
+            super().__init__(rng=rng)
+            self.size = 0
+            self.grid = OrthogonalMooreGrid((2, 2), random=self.random)
+            self.plant = CellAgent(self)
+            self.plant.cell = self.grid[(0, 0)]
+            self.plant.size = 0
+            self.states.track_model("garden", "size")
+
+        def step(self):
+            self.schedule_event(self.grow, at=self.time, priority=Priority.LOW)
+
+        def grow(self):  # after step(), at the same time
+            self.size += 1
+            self.plant.size += 1
+
+    drawn, lines = [], []
+
+    def portrayal(plant):
+        drawn.append(plant.size)
+        return AgentPortrayalStyle()
+
+    def keep(ax):
+        lines.append(ax.lines[0].get_xydata().tolist())
+
+    model = Growing(rng=1)
+
+    @solara.component
+    def Page():
+        # The controls are in the sidebar, which needs an AppLayout
+        with solara.AppLayout():
+            SolaraViz(
+                model,
+                SpaceRenderer(model).setup_agents(portrayal, "size"),
+                components=[make_plot_component("garden", post_process=keep)],
+                render_interval=render_interval,
+            )
+
+    _, rc = solara.render(Page(), handle_error=False)
+    try:
+        for _ in range(3):
+            assert drawn[-1] == model.size == model.time
+            assert lines[-1] == [[t, t] for t in range(int(model.time) + 1)]
+            _button(rc, "Step").click()
+        assert model.time == 3 * render_interval
+    finally:
+        rc.close()

@@ -10,6 +10,7 @@ from mesa.time import Priority
 from mesa.visualization import make_plot_component
 from mesa.visualization.components.matplotlib_components import PlotMatplotlib
 from mesa.visualization.solara_viz import ComponentsView
+from mesa.visualization.utils import take_snapshots
 
 
 def test_plot_matplotlib_post_process_can_change_x_axis():
@@ -87,22 +88,23 @@ def _get_line(ax):
 
 
 def test_plot_has_the_value_at_every_time_unit():
-    """A plot has the state after all events at each time that the model has left."""
+    """A plot has the state after all events at each time, also at the current one."""
     model = _Counter()
     axes = []
     plot, _ = make_plot_component("count", post_process=axes.append)
 
-    for time in (0, 1, 1.5, 2, 2.5, 3):
+    for time in VALUES:
         model.run_until(time)
-        _, rc = solara.render(plot(model), handle_error=False)
-        rc.close()
-        expected = {t: v for t, v in VALUES.items() if t < time}
-        assert _get_line(axes[-1]) == expected
+        take_snapshots(model)
+        solara.render(plot(model), handle_error=False)[1].close()
+        assert _get_line(axes[-1]) == {t: v for t, v in VALUES.items() if t <= time}
 
-    # The recorder also stores the time at which a run ends
-    model.stop()
+    # A change between two steps replaces the value of the current time
+    model.value = 10
+    model.run_for(1)
+    take_snapshots(model)
     solara.render(plot(model), handle_error=False)[1].close()
-    assert _get_line(axes[-1]) == VALUES
+    assert _get_line(axes[-1]) == VALUES | {3: 10, 4: 11}
 
 
 @pytest.mark.parametrize("own_component", [False, True])
