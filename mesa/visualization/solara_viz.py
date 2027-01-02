@@ -27,6 +27,7 @@ import asyncio
 import collections
 import contextlib
 import inspect
+import math
 import threading
 import time
 import traceback
@@ -90,11 +91,10 @@ def SolaraViz(
     | list[tuple[Callable[[Model], reacton.core.Component], 0]]
     | Literal["default"] = [],  # noqa: B006
     *,
-    play_interval: int = 100,
-    render_interval: int = 1,
+    speed: float = 10,
+    drawings_per_second: float = 10,
     model_params=None,
     name: str | None = None,
-    use_threads: bool = False,
     **console_kwargs,
 ):
     """Solara visualization component.
@@ -117,12 +117,11 @@ def SolaraViz(
             These components are used to render different parts of the model visualization.
             Defaults to an empty list. Pass "default" to show the model's space with a default
             Altair ``SpaceRenderer`` on page 0, unless a ``renderer`` is given.
-        play_interval (int, optional): Interval for playing the model steps in milliseconds.
-            This controls the speed of the model's automatic stepping. Defaults to 100 ms.
-        render_interval (int, optional): Controls how often plots are updated during a simulation,
-            allowing users to skip intermediate steps and update graphs less frequently.
-        use_threads: Flag for indicating whether to utilize multi-threading for model execution.
-            When checked, the model will utilize multiple threads,adjust based on system capabilities.
+        speed: How many time units to play per second. Events at times 0, 10 and 100
+            appear after 0, 1 and 10 seconds with a speed of 10. If the model or the
+            drawing is too slow for this, the page follows the model.
+        drawings_per_second: The most often that the page is drawn while it plays.
+            It doesn't change the results.
         model_params (dict, optional): Parameters for (re-)instantiating a model.
             Can include user-adjustable parameters and fixed parameters. A fixed value
             is passed on as it is. If the model changes it, make a copy in `__init__`,
@@ -148,10 +147,6 @@ def SolaraViz(
     Notes:
         - The `model` argument can be either a direct model instance or a reactive model. If a direct
           model instance is provided, it will be converted to a reactive model using `solara.use_reactive`.
-        - The `play_interval` argument controls the speed of the model's automatic stepping. A lower
-          value results in faster stepping, while a higher value results in slower stepping.
-        - The `render_interval` argument determines how often plots are updated during simulation. Higher values
-          reduce update frequency, resulting in faster execution.
     """
     if model_params is None:
         model_params = {}
@@ -194,9 +189,7 @@ def SolaraViz(
             )
 
     reactive_model_parameters = solara.use_reactive({})
-    reactive_play_interval = solara.use_reactive(play_interval)
-    reactive_render_interval = solara.use_reactive(render_interval)
-    reactive_use_threads = solara.use_reactive(use_threads)
+    reactive_speed = solara.use_reactive(speed)
 
     # Make a copy of the components to avoid modifying the original list
     display_components = list(components)
@@ -224,19 +217,10 @@ def SolaraViz(
     controls_key = solara.use_unique_key()
     with solara.Sidebar(), solara.Column().key(controls_key):
         with solara.Card("Controls"):
-            solara.SliderInt(
-                label="Play Interval (ms)",
-                value=reactive_play_interval,
-                on_value=reactive_play_interval.set,
-                min=1,
-                max=500,
-            )
-            solara.SliderInt(
-                label="Render Interval (steps)",
-                value=reactive_render_interval,
-                on_value=reactive_render_interval.set,
-                min=1,
-                max=100,
+            solara.SliderValue(
+                label=f"Speed: {reactive_speed.value:g} time units per second",
+                value=reactive_speed,
+                values=[speed * factor for factor in (0.1, 0.2, 0.5, 1, 2, 5, 10, 100)],
             )
             ModelController(
                 model,
@@ -244,9 +228,8 @@ def SolaraViz(
                 create_model=create_model,
                 create_renderer=create_renderer,
                 model_parameters=reactive_model_parameters,
-                play_interval=reactive_play_interval,
-                render_interval=reactive_render_interval,
-                use_threads=reactive_use_threads,
+                speed=reactive_speed,
+                drawings_per_second=drawings_per_second,
             )
 
         with solara.Card("Model Parameters"):
@@ -620,6 +603,27 @@ def _build_model_init_kwargs(
     return kwargs
 
 
+def next_event_time(model: Model) -> float:
+    """Return the time of the next event, or infinity if nothing is scheduled."""
+    try:
+        return model._event_list.peek_ahead()[0].time
+    except IndexError:
+        return math.inf
+
+
+def _run_next_time(model: Model) -> None:
+    if (time := next_event_time(model)) < math.inf:
+        model.run_until(time)
+
+
+# The buttons that run a part of the model
+_FORWARD = {
+    "Next event": lambda model: model.run_next_event(),
+    "Next time": _run_next_time,
+    "One time unit": lambda model: model.run_for(1),
+}
+
+
 @solara.component
 def ModelController(
     model: solara.Reactive[Model],
@@ -628,9 +632,8 @@ def ModelController(
     create_model: Callable[..., Model] | None = None,
     create_renderer: Callable[[Model], SpaceRenderer] | None = None,
     model_parameters: dict | solara.Reactive[dict] = None,
-    play_interval: int | solara.Reactive[int] = 100,
-    render_interval: int | solara.Reactive[int] = 1,
-    use_threads: bool | solara.Reactive[bool] = False,
+    speed: float | solara.Reactive[float] = 10,
+    drawings_per_second: float = 10,
 ):
     """Create controls for model execution (step, play, pause, reset).
 
@@ -642,9 +645,8 @@ def ModelController(
         create_renderer: Optional callable taking a Model and returning a new
             SpaceRenderer on Reset. Defaults to copying the current renderer.
         model_parameters: Reactive parameters for (re-)instantiating a model.
-        play_interval: Interval for playing the model steps in milliseconds.
-        render_interval: Controls how often the plots are updated during simulation steps.Higher value reduce update frequency.
-        use_threads: Flag for indicating whether to utilize multi-threading for model execution.
+        speed: Time units per second while the model plays.
+        drawings_per_second: The most often that the page is drawn while it plays.
     """
     playing = solara.use_reactive(False)
     running = solara.use_reactive(not model.value.stopped)
@@ -652,12 +654,9 @@ def ModelController(
     if model_parameters is None:
         model_parameters = {}
     model_parameters = solara.use_reactive(model_parameters)
-    play_interval = solara.use_reactive(play_interval)
-    render_interval = solara.use_reactive(render_interval)
-    use_threads = solara.use_reactive(use_threads)
+    speed = solara.use_reactive(speed)
     render_context = reacton.core.get_render_context(required=False)
-    visualization_pause_event = solara.use_memo(threading.Event, [])
-    # The Step button and the play loop step the same model from different threads
+    # The buttons and the play loop run the same model from different threads
     step_lock = solara.use_memo(threading.Lock, [])
 
     error_message = solara.use_reactive(None)
@@ -684,96 +683,75 @@ def ModelController(
         while render_context is not None and render_context.thread_lock.locked():
             time.sleep(0.001)
 
-    def step():
+    def is_playing():
+        # Pausing and playing again starts the task anew, so a loop that is still
+        # inside a block must stop when it gets out
+        return playing.value and running.value and play_task.is_current()
+
+    def play():
+        """Run the model in blocks, and yield how long to wait after each of them.
+
+        A block has no meaning in the model: all events keep their own times. It
+        covers the time between two drawings, or the time that the last drawing took
+        if that was longer. So if drawing is slow, you see fewer moments.
+        """
+        drawing = 0
+        while is_playing():
+            wait_until_drawn()
+            started = time.perf_counter()
+            seconds = max(1 / drawings_per_second, drawing)
+            played = model.value
+            end = played.time + speed.value * seconds
+            # A slow model ends its block early, so Pause never waits long
+            while (
+                is_playing()
+                and played.time < end
+                and time.perf_counter() - started < seconds
+            ):
+                end_of_events = min(end, next_event_time(played))
+                run(played, lambda model, until=end_of_events: model.run_until(until))
+            computed = time.perf_counter()
+            force_update()
+            wait_until_drawn()
+            drawing = time.perf_counter() - computed
+            yield max(0, started + seconds - time.perf_counter())
+
+    def play_in_thread():
         try:
-            # Pausing and playing again starts this task anew, so a loop that
-            # is still inside a step must stop when it gets out
-            while running.value and playing.value and play_task.is_current():
-                time.sleep(play_interval.value / 1000)
-                if not use_threads.value:
-                    wait_until_drawn()
-                if not (running.value and playing.value and play_task.is_current()):
-                    break
-                do_step()
-                if use_threads.value:
-                    visualization_pause_event.set()
+            for wait in play():
+                time.sleep(wait)
         except Exception as e:
             show_step_error(e)
 
-    async def step_without_threads():
-        # Browsers (Pyodide) have no threads, so give control back between steps
+    async def play_without_threads():
+        # Browsers (Pyodide) have no threads, so give control back between blocks
         try:
-            while running.value and playing.value:
-                await asyncio.sleep(play_interval.value / 1000)
-                if not (running.value and playing.value):
-                    break
-                do_step()
-                if use_threads.value:
-                    force_update()
+            for wait in play():
+                await asyncio.sleep(wait)
         except Exception as e:
             show_step_error(e)
-
-    def visualization_task():
-        if use_threads.value:
-            try:
-                while playing.value and running.value:
-                    visualization_pause_event.wait()
-                    visualization_pause_event.clear()
-                    wait_until_drawn()
-                    force_update()
-
-            except Exception as e:
-                error_message.value = f"error in visualization: {e}"
-                traceback.print_exc()
 
     # The play loop doesn't stop by itself when the controls are removed
     solara.use_effect(lambda: lambda: playing.set(False), [])
 
     play_task = solara.lab.use_task(
-        step if solara.util.has_threads else step_without_threads,
+        play_in_thread if solara.util.has_threads else play_without_threads,
         dependencies=[playing.value, running.value],
         prefer_threaded=True,
     )
 
-    if solara.util.has_threads:  # constant, so the hook order is stable
-        solara.use_thread(  # noqa: RUF100  # noqa: SH102
-            visualization_task,
-            dependencies=[playing.value, running.value],
-        )
+    def run(played, advance):
+        """Advance the model, unless it was stopped while waiting for the lock."""
+        with step_lock:
+            if not played.stopped:
+                advance(played)
+        running.value = not model.value.stopped
 
-    @function_logger(__name__)
-    def do_step():
-        """Advance the model by the number of steps specified by the render_interval slider."""
-        if model.value.stopped:
-            running.value = False
-            return
-        if playing.value:
-            for _ in range(render_interval.value):
-                with step_lock:
-                    # the step we waited for may have stopped the model
-                    if not model.value.stopped:
-                        model.value.run_for(1)
-                running.value = not model.value.stopped
-                if not playing.value or not running.value:
-                    break
-            if not use_threads.value:
-                force_update()
-
-        else:
-            for _ in range(render_interval.value):
-                with step_lock:
-                    # the step we waited for may have stopped the model
-                    if not model.value.stopped:
-                        model.value.run_for(1)
-                running.value = not model.value.stopped
-                if not running.value:
-                    break
-            force_update()
-
-    def on_step_click():
+    def on_forward_click(advance):
         """Advance the model, and keep the page if the model raises an error."""
         try:
-            do_step()
+            run(model.value, advance)
+            force_update()
         except Exception as e:
             show_step_error(e)
 
@@ -783,7 +761,6 @@ def ModelController(
         error_message.set(None)
         needs_reset.value = False
         playing.value = False
-        visualization_pause_event.clear()
         _mesa_logger.log(
             10,
             f"creating new {type(model.value)} instance with {model_parameters.value}",
@@ -828,17 +805,6 @@ def ModelController(
         """Toggle play/pause."""
         playing.value = not playing.value
 
-    if solara.util.has_threads:
-        if use_threads.value:
-            solara.Text("Increase play interval to avoid skipping plots")
-
-        # Changing this during a play freezes the view or causes a render loop (#4704)
-        solara.Checkbox(
-            label="Use Threads",
-            value=use_threads,
-            disabled=playing.value and running.value,
-        )
-
     with solara.Row(justify="space-between"):
         solara.Button(label="Reset", color="primary", on_click=do_reset)
         solara.Button(
@@ -848,12 +814,13 @@ def ModelController(
             on_click=do_play_pause,
             disabled=not running.value or needs_reset.value,
         )
-        solara.Button(
-            label="Step",
-            color="primary",
-            on_click=on_step_click,
-            disabled=playing.value or not running.value or needs_reset.value,
-        )
+    with solara.Row(style={"flex-wrap": "wrap", "row-gap": "12px"}):
+        for label, advance in _FORWARD.items():
+            solara.Button(
+                label=label,
+                on_click=lambda advance=advance: on_forward_click(advance),
+                disabled=playing.value or not running.value or needs_reset.value,
+            )
 
     if error_message.value:
         solara.Error(label=error_message.value)
@@ -1195,4 +1162,5 @@ def copy_renderer(renderer: SpaceRenderer, model: Model):
 def ShowSteps(model):
     """Display the current step of the model."""
     update_counter.get()
-    return solara.Text(f"Time: {model.time}")
+    # A block can end between two events, at a time with many decimals
+    return solara.Text(f"Time: {round(model.time, 2)}")

@@ -84,6 +84,6 @@ page = SolaraViz(
     ],
     model_params=model_params,
     name="Sugarscape {G1, M, T}",
-    play_interval=150,
+    speed=7,
 )
 page  # noqa

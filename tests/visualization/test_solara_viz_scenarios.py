@@ -115,9 +115,6 @@ def test_reset_preserves_existing_scenario_parameters(model_parameters, expected
         ModelController(
             model,
             model_parameters=solara.reactive(model_parameters),
-            render_interval=solara.reactive(1),
-            play_interval=solara.reactive(100),
-            use_threads=solara.reactive(False),
         )
 
     _, rc = solara.render(Page(), handle_error=False)
@@ -172,9 +169,6 @@ def test_reset_with_dynamic_scenario_parameters(scenario_class):
         ModelController(
             model,
             model_parameters=solara.reactive({"population": 60}),
-            render_interval=solara.reactive(1),
-            play_interval=solara.reactive(100),
-            use_threads=solara.reactive(False),
         )
 
     _, rc = solara.render(Page(), handle_error=False)
@@ -227,9 +221,6 @@ def test_reset_with_empty_scenario(model_parameters):
         ModelController(
             model,
             model_parameters=solara.reactive(model_parameters),
-            render_interval=solara.reactive(1),
-            play_interval=solara.reactive(100),
-            use_threads=solara.reactive(False),
         )
 
     _, rc = solara.render(Page(), handle_error=False)
@@ -276,9 +267,6 @@ def test_reset_with_explicit_rng_and_default_scenario(model_class):
         ModelController(
             model,
             model_parameters=solara.reactive({"rng": 123}),
-            render_interval=solara.reactive(1),
-            play_interval=solara.reactive(100),
-            use_threads=solara.reactive(False),
         )
 
     _, rc = solara.render(Page(), handle_error=False)
