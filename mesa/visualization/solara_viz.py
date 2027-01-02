@@ -26,7 +26,6 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
-import copy
 import inspect
 import math
 import threading
@@ -41,6 +40,8 @@ import reacton.core
 import solara
 import solara.lab
 
+from mesa.experimental.scenarios import RunConfiguration
+from mesa.experimental.scenarios.runner import _copy_with_own_rng
 from mesa.mesa_logging import create_module_logger, function_logger
 from mesa.scenarios import Scenario
 from mesa.visualization.command_console import CommandConsole
@@ -81,20 +82,48 @@ def _validate_model_params(model_params: dict) -> None:
                 "Use Mesa's Slider wrapper from mesa.visualization instead of raw "
                 "Solara components."
             )
+        if isinstance(val, Slider):
+            val.maybe_raise_error("slider", val.value is not None)
+
+
+def _from_configuration(
+    config: RunConfiguration, scenario: Scenario, controls: dict[str, Slider | dict]
+) -> tuple[Callable[..., Model], dict[str, Slider | dict]]:
+    """Return a function that creates the model, and the controls with a start value."""
+    start = dict(scenario) | {"rng": None}  # so the control for the seed starts empty
+    if unknown := sorted(controls.keys() - start.keys()):
+        raise ValueError(
+            f"{type(scenario).__name__} has no parameter for the controls {unknown}"
+        )
+
+    def create_model(**values):
+        changed = {name: v for name, v in values.items() if v != start[name]}
+        seed = changed.pop("rng", "")
+        # Without a change it's the same scenario, for example a run of an experiment
+        used = scenario
+        if changed or seed != "":
+            used = type(scenario)._create_from(
+                dict(scenario) | changed, rng=scenario.rng if seed == "" else seed
+            )
+        return config.instantiate_model(_copy_with_own_rng(used))
+
+    return create_model, {k: _start_at(c, start[k]) for k, c in controls.items()}
 
 
 @solara.component
 @function_logger(__name__)
 def SolaraViz(
-    model: Model | solara.Reactive[Model] | Callable[..., Model],
+    model: Model | solara.Reactive[Model] | Callable[..., Model] | RunConfiguration,
     renderer: SpaceRenderer | Callable[[Model], SpaceRenderer] | None = None,
     components: list[tuple[reacton.core.Component], int]
     | list[tuple[Callable[[Model], reacton.core.Component], 0]]
     | Literal["default"] = [],  # noqa: B006
     *,
+    scenario: Scenario | None = None,
+    controls: dict[str, Slider | dict] | None = None,
+    live_controls: dict[str, Slider | dict] | None = None,
     speed: float = 10,
     drawings_per_second: float = 10,
-    live_controls: dict[str, Slider | dict] | None = None,
     model_params=None,
     name: str | None = None,
     **console_kwargs,
@@ -106,7 +135,9 @@ def SolaraViz(
     stepping and parameter adjustments.
 
     Args:
-        model (Model | solara.Reactive[Model] | Callable[..., Model]): A Model instance,
+        model (Model | solara.Reactive[Model] | Callable[..., Model] | RunConfiguration):
+            A RunConfiguration, which creates each model from ``scenario``, just like
+            ``run_scenarios`` does. The page pauses at its ``until``. Or a Model instance,
             a reactive Model, or a callable that creates a Model. A callable is called
             with the values of ``model_params`` when the page opens and on every Reset,
             so each browser session has its own model and starts with the values its
@@ -119,13 +150,18 @@ def SolaraViz(
             These components are used to render different parts of the model visualization.
             Defaults to an empty list. Pass "default" to show the model's space with a default
             Altair ``SpaceRenderer`` on page 0, unless a ``renderer`` is given.
+        scenario: The scenario that the page starts with, if ``model`` is a
+            RunConfiguration. Reset uses it again, with the values of the controls.
+        controls: Inputs for the parameters of the scenario, by the name of the
+            parameter. They start at its value. An input for ``rng`` starts empty,
+            and the page then keeps the random numbers of the scenario.
+        live_controls: Inputs that change an attribute of the running model, by the
+            name of the attribute. They start at its current value.
         speed: How many time units to play per second. Events at times 0, 10 and 100
             appear after 0, 1 and 10 seconds with a speed of 10. If the model or the
             drawing is too slow for this, the page follows the model.
         drawings_per_second: The most often that the page is drawn while it plays.
             It doesn't change the results.
-        live_controls: Inputs that change an attribute of the running model, by the
-            name of the attribute. They start at its current value.
         model_params (dict, optional): Parameters for (re-)instantiating a model.
             Can include user-adjustable parameters and fixed parameters. A fixed value
             is passed on as it is. If the model changes it, make a copy in `__init__`,
@@ -152,6 +188,14 @@ def SolaraViz(
         - The `model` argument can be either a direct model instance or a reactive model. If a direct
           model instance is provided, it will be converted to a reactive model using `solara.use_reactive`.
     """
+    config = model if isinstance(model, RunConfiguration) else None
+    if config is not None:
+        if scenario is None or model_params is not None:
+            raise TypeError("A RunConfiguration needs a scenario, and no model_params")
+        model, model_params = _from_configuration(config, scenario, controls or {})
+    elif scenario is not None or controls is not None:
+        raise TypeError("scenario and controls need a RunConfiguration as the model")
+
     if model_params is None:
         model_params = {}
 
@@ -192,7 +236,9 @@ def SolaraViz(
                 lambda: _default_renderer(model.value), dependencies=[]
             )
 
-    reactive_model_parameters = solara.use_reactive({})
+    start_values = solara.use_memo(lambda: _start_values(model_params), dependencies=[])
+    reactive_model_parameters = solara.use_reactive(start_values)
+    used_parameters = solara.use_reactive(start_values)
     reactive_speed = solara.use_reactive(speed)
 
     # Make a copy of the components to avoid modifying the original list
@@ -235,7 +281,21 @@ def SolaraViz(
                 speed=reactive_speed,
                 drawings_per_second=drawings_per_second,
                 live_controls=live_controls,
+                used_parameters=used_parameters,
+                until=math.inf if config is None else config.until,
             )
+            if changed := _changed(
+                reactive_model_parameters.value, used_parameters.value
+            ):
+                labels = [model_params[name].get("label") or name for name in changed]
+                solara.Info(f"Press Reset to use the new {', '.join(labels)}")
+            if (
+                config is not None
+                and type(config).run_model is not RunConfiguration.run_model
+            ):
+                solara.Warning(
+                    f"This page doesn't use the run_model of {type(config).__name__}"
+                )
 
         with solara.Card("Model Parameters"):
             ModelCreator(
@@ -608,6 +668,16 @@ def _build_model_init_kwargs(
     return kwargs
 
 
+def _changed(values: dict, used: dict) -> list[str]:
+    """Return the names of the parameters that changed since they were used."""
+    return [
+        name
+        for name, value in values.items()
+        # A fixed value can be an array, which has no single answer to !=
+        if name in used and value is not used[name] and value != used[name]
+    ]
+
+
 def next_event_time(model: Model) -> float:
     """Return the time of the next event, or infinity if nothing is scheduled."""
     try:
@@ -640,6 +710,8 @@ def ModelController(
     speed: float | solara.Reactive[float] = 10,
     drawings_per_second: float = 10,
     live_controls: dict[str, Slider | dict] | None = None,
+    used_parameters: dict | solara.Reactive[dict] | None = None,
+    until: float = math.inf,
 ):
     """Create controls for model execution (step, play, pause, reset).
 
@@ -654,6 +726,8 @@ def ModelController(
         speed: Time units per second while the model plays.
         drawings_per_second: The most often that the page is drawn while it plays.
         live_controls: Inputs that change an attribute of the running model.
+        used_parameters: The parameters that the current model was made with.
+        until: The time at which the page pauses. Play then continues after it.
     """
     playing = solara.use_reactive(False)
     running = solara.use_reactive(not model.value.stopped)
@@ -662,6 +736,11 @@ def ModelController(
         model_parameters = {}
     model_parameters = solara.use_reactive(model_parameters)
     speed = solara.use_reactive(speed)
+    if used_parameters is None:
+        used_parameters = {}
+    used_parameters = solara.use_reactive(used_parameters)
+    # Where the model started, until somebody changes it with a live control
+    start = solara.use_ref((model.value.time, model.value._events_run))
     render_context = reacton.core.get_render_context(required=False)
     # The buttons and the play loop run the same model from different threads
     step_lock = solara.use_memo(threading.Lock, [])
@@ -705,12 +784,15 @@ def ModelController(
         if that was longer. So if drawing is slow, you see fewer moments.
         """
         drawing = 0
-        while is_playing():
+        at_end = False
+        while is_playing() and not at_end:
             wait_until_drawn()
             started = time.perf_counter()
             seconds = max(1 / drawings_per_second, drawing)
             played = model.value
             end = played.time + speed.value * seconds
+            if played.time < until:
+                end = min(end, until)
             # A slow model ends its block early, so Pause never waits long
             while (
                 is_playing()
@@ -719,6 +801,7 @@ def ModelController(
             ):
                 end_of_events = min(end, next_event_time(played))
                 run(played, lambda model, until=end_of_events: model.run_until(until))
+                at_end = played.time == until
             make_changes()
             computed = time.perf_counter()
             force_update()
@@ -726,6 +809,8 @@ def ModelController(
             drawing = time.perf_counter() - computed
             yield max(0, started + seconds - time.perf_counter())
         make_changes()  # asked for since the last block
+        if at_end:
+            playing.value = False  # last, because it restarts the task that plays
 
     def play_in_thread():
         try:
@@ -768,6 +853,7 @@ def ModelController(
     def on_live_change(name, value):
         """Change the model now, or after the running block if it plays."""
         changes.current.append((name, value))
+        start.current = None
         if not playing.value:
             try:
                 make_changes()
@@ -775,8 +861,22 @@ def ModelController(
             except Exception as e:
                 show_step_error(e)
 
+    def start_with_controls():
+        """Before anything has happened, start with the values that the controls show.
+
+        Not if a live control already changed the model, because a new one would throw
+        that change away. Returns False if the new model can't be made.
+        """
+        if start.current == (model.value.time, model.value._events_run) and _changed(
+            model_parameters.value, used_parameters.value
+        ):
+            do_reset()
+        return not needs_reset.value
+
     def on_forward_click(advance):
         """Advance the model, and keep the page if the model raises an error."""
+        if not start_with_controls():
+            return
         try:
             run(model.value, advance)
             force_update()
@@ -824,6 +924,8 @@ def ModelController(
         # Change both at once, so nothing is drawn with only one of them renewed
         with render_context or contextlib.nullcontext():
             model.value = new_model
+            start.current = (new_model.time, new_model._events_run)
+            used_parameters.value = model_parameters.value
             running.value = not new_model.stopped
             if renderer is not None:
                 renderer.value = new_renderer
@@ -832,7 +934,7 @@ def ModelController(
     @function_logger(__name__)
     def do_play_pause():
         """Toggle play/pause."""
-        playing.value = not playing.value
+        playing.value = not playing.value and start_with_controls()
 
     with solara.Row(justify="space-between"):
         solara.Button(label="Reset", color="primary", on_click=do_reset)
@@ -881,9 +983,7 @@ def _start_at(control: Slider | dict, value: Any) -> Slider | dict:
     """Return a copy of a control that shows this value."""
     if isinstance(control, dict):
         return control | {"value": value}
-    control = copy.copy(control)
-    control.value = value
-    return control
+    return Slider(control.label, value, **control._given)
 
 
 def split_model_params(model_params):
@@ -1136,7 +1236,7 @@ def UserInputs(user_params, on_change=None):
             solara.InputText(
                 label=label,
                 on_value=input_change_handler,
-                value=str(options.get("value")),
+                value="" if options.get("value") is None else str(options["value"]),
             )
         else:
             raise ValueError(f"{input_type} is not a supported input type")

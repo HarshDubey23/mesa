@@ -27,7 +27,9 @@ class Slider(UserParam):
 
     Args:
         label: The displayed label in the UI
-        value: Initial value (Python or NumPy integer or floating-point number)
+        value: Initial value (Python or NumPy integer or floating-point number). Leave
+            it out for ``controls`` and ``live_controls`` of SolaraViz, which start at
+            the value of the scenario or the model.
         min: Minimum value (Python or NumPy integer or floating-point number)
         max: Maximum value (Python or NumPy integer or floating-point number)
         step: Step size (Python or NumPy integer or floating-point number).
@@ -64,6 +66,7 @@ class Slider(UserParam):
             for number in (value, min, max, step)
         )
 
+        self._given = {"min": min, "max": max, "step": step, "dtype": dtype}
         self.label = label
         self.value = value
         self.min = min
@@ -71,8 +74,7 @@ class Slider(UserParam):
         self.step = step
 
         # Validate option type to make sure values are supplied properly
-        valid = not (self.value is None or self.min is None or self.max is None)
-        self.maybe_raise_error("slider", valid)
+        self.maybe_raise_error("slider", not (self.min is None or self.max is None))
 
         if dtype is None:
             self.is_float_slider = self._check_values_are_float(value, min, max, step)
