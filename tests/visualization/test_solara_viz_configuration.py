@@ -248,23 +248,28 @@ def test_own_run_model():
 
 
 def test_an_array_as_parameter():
-    """Parameters without a control can be anything."""
+    """Arrays have no single answer to whether they changed."""
 
     class City(Scenario):
-        heights: object = None
+        width: object = None
         people: int = 20
 
-    page = Page(scenario=City(heights=np.ones(3), rng=1), controls=people())
-    page.change("People", 30)
-    page.click("Reset")
-    assert page.model.scenario.heights.sum() == 3
-    page.rc.close()
+    width = np.ones(3)
+    for page in (
+        Page(scenario=City(width=width, rng=1), controls=people()),
+        Page(TownModel(Town()), model_params=people(value=20) | {"width": width}),
+    ):
+        page.change("People", 30)
+        assert page.messages == ["Press Reset to use the new People"]
+        page.click("Reset")
+        assert page.model.scenario.people == 30
+        page.rc.close()
 
 
 def test_wrong_arguments():
     """They give an error that says what is wrong."""
-    with pytest.raises(ValueError, match=r"no parameter for the controls \['poeple'\]"):
-        Page(scenario=Town(), controls={"poeple": Slider("People", min=1, max=50)})
+    with pytest.raises(ValueError, match=r"no parameter for the controls \['persons'\]"):
+        Page(scenario=Town(), controls={"persons": Slider("People", min=1, max=50)})
     with pytest.raises(TypeError, match="needs a scenario, and no model_params"):
         Page()
     with pytest.raises(TypeError, match="needs a scenario, and no model_params"):
