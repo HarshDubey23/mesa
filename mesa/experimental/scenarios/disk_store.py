@@ -594,7 +594,7 @@ class DiskStore:
 
     # -- read side -----------------------------------------------------------
 
-    def retrieve_output(self, run_id: RunId) -> dict[str, pd.DataFrame]:
+    def retrieve_output(self, run_id: RunId) -> dict[str, pa.Table]:
         """Return the output of one run, read from disk.
 
         A pending run is not ready, a failed or aborted run raises with its
@@ -626,7 +626,7 @@ class DiskStore:
         tables = self._read(
             {(run_id, name): location for name, location in locations.items()}
         )
-        return {name: tables[run_id, name].to_pandas() for name in locations}
+        return {name: tables[run_id, name] for name in locations}
 
     def to_arrow(
         self, name: str, parameters: str | Iterable[str] | None = None

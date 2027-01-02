@@ -784,10 +784,7 @@ def test_run_spawned_batches_keep_all_results(
             second, config, store=store, executor=maybe_executor, progress=False
         )
         for run_id, output in old_outputs.items():
-            for name, frame in output.items():
-                pd.testing.assert_frame_equal(
-                    frame, store.retrieve_output(run_id)[name]
-                )
+            assert store.retrieve_output(run_id) == output
     else:
         second = parent.spawn_replications(2)
         run_scenarios(
@@ -800,7 +797,7 @@ def test_run_spawned_batches_keep_all_results(
     expected = Scenario(rng=42, scenario_id=10).spawn_replications(4)
     for child in expected:
         output = store.retrieve_output(RunId(10, child.replication_id))
-        assert output["draws"]["draw"].tolist() == [child.rng.random()]
+        assert output["draws"]["draw"].to_pylist() == [child.rng.random()]
 
 
 class _DrawConfiguration(RunConfiguration):
@@ -822,7 +819,7 @@ def test_run_scenarios_twice_gives_the_same_draws(maybe_executor):
         )
         draws.append(
             [
-                store.retrieve_output(RunId(0, i))["draws"]["draw"].tolist()
+                store.retrieve_output(RunId(0, i))["draws"]["draw"].to_pylist()
                 for i in range(2)
             ]
         )

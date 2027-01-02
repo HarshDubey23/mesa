@@ -74,7 +74,7 @@ def _scenarios(n=8):
 
 def _results(store):
     return {
-        run_id: store.retrieve_output(run_id)["out"]["total"].tolist()
+        run_id: store.retrieve_output(run_id)["out"]["total"].to_pylist()
         for run_id in store.succeeded()
     }
 

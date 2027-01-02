@@ -212,8 +212,12 @@ class Store(Protocol):
         """Return the pickleable, write-only handle to hand to workers."""
         ...
 
-    def retrieve_output(self, run_id: RunId) -> dict[str, pd.DataFrame]:
-        """Return the output of one run, with only the outputs that run made."""
+    def retrieve_output(self, run_id: RunId) -> dict[str, pa.Table]:
+        """Return the output of one run, with only the outputs that run made.
+
+        These are the Arrow tables that the run stored. Use ``to_pandas`` of a table
+        to get a DataFrame.
+        """
         ...
 
     def to_arrow(
@@ -396,12 +400,8 @@ class InMemoryStore:
         """Return the pickleable, write-only handle to hand to workers."""
         return InMemoryWriter()
 
-    def retrieve_output(self, run_id: RunId) -> dict[str, pd.DataFrame]:
-        """Return the output of one run.
-
-        The DataFrames are made anew on each call, so you can change them without
-        changing the stored output.
-        """
+    def retrieve_output(self, run_id: RunId) -> dict[str, pa.Table]:
+        """Return the output of one run. See ``Store.retrieve_output``."""
         record = self._get_record(run_id)
         if record.status == Status.PENDING:
             raise ScenarioNotReadyException(run_id)
@@ -411,7 +411,7 @@ class InMemoryStore:
             raise ScenarioAbortedException(run_id, record.failure)
         if record.status != Status.SUCCEEDED:
             raise ScenarioNotReadyException(run_id)
-        return {name: table.to_pandas() for name, table in record.output.items()}
+        return dict(record.output)
 
     def to_arrow(
         self, name: str, parameters: str | Iterable[str] | None = None
