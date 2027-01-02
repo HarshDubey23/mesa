@@ -414,20 +414,22 @@ def format_output_html(entry):
 @solara.component
 def ConsoleInput(on_submit, on_up, on_down):
     """A solara component for handling console input."""
-    input_text, set_input_text = solara.use_state("")
+    # Not use_state: while the model plays, Enter can come before the last letter is
+    # drawn, and the handlers would then still have the text without it
+    input_text = solara.use_reactive("")
 
     def handle_submit(*ignore_args):
-        on_submit(input_text, set_input_text)
+        on_submit(input_text.value, input_text.set)
 
     def handle_up(*ignore_args):
-        on_up(input_text, set_input_text)
+        on_up(input_text.value, input_text.set)
 
     def handle_down(*ignore_args):
-        on_down(set_input_text)
+        on_down(input_text.set)
 
     input_elem = solara.v.TextField(
-        v_model=input_text,
-        on_v_model=set_input_text,
+        v_model=input_text.value,
+        on_v_model=input_text.set,
         flat=True,
         hide_details=True,
         dense=True,

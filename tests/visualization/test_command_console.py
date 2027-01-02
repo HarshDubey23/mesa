@@ -3,13 +3,42 @@
 import gc
 import subprocess
 import sys
+import threading
 import warnings
 import weakref
 
+import ipyvuetify as vw
 import pytest
+import solara
 
 import mesa
-from mesa.visualization.command_console import ConsoleManager
+from mesa.visualization.command_console import CommandConsole, ConsoleManager
+
+
+def test_enter_while_another_thread_draws_the_page():
+    """The whole command runs, also if its last letters aren't drawn yet."""
+    model = mesa.Model(rng=42)
+    _, rc = solara.render(CommandConsole(model), handle_error=False)
+    field = rc.find(vw.TextField).widget
+    field.v_model = "model.n = 1"
+
+    # A thread that can't take the lock leaves the drawing to the one that has it
+    drawing, typed = threading.Event(), threading.Event()
+
+    def draw():
+        with rc.thread_lock:
+            drawing.set()
+            typed.wait(10)
+
+    thread = threading.Thread(target=draw)
+    thread.start()
+    drawing.wait(10)
+    field.v_model = "model.n = 12"
+    field.fire_event("keypress.enter", None)
+    typed.set()
+    thread.join()
+    assert model.n == 12
+    rc.close()
 
 
 def test_console_multiline_block_with_blank_line():
