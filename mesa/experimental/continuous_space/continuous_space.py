@@ -388,14 +388,17 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         radius: float | int = 1,
         *,
         exclude: Agent | None = None,
+        return_vectors: bool = False,
         _in_bounds: bool = False,
-    ) -> tuple[list, np.ndarray]:
+    ) -> tuple[list, np.ndarray] | tuple[list, np.ndarray, np.ndarray]:
         """Return the agents and their distances within a radius for the point.
 
         Args:
             point: the point to search around
             radius: the radius to search within
             exclude: an agent to leave out of the result, typically the one asking
+            return_vectors: whether to also return the vectors from the point to the
+                agents, with one row per agent. On a torus, they take the shortest way.
 
         Notes:
             The order of the returned agents is unspecified; in
@@ -409,14 +412,19 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         if exclude is not None and (index := self._index_of(exclude)) is not None:
             logical[index] = False
         agents = list(compress(agents, logical))
+        if return_vectors:
+            return agents, distances[logical], self._vectors_to(point, logical)
         return (
             agents,
             distances[logical],
         )
 
     def get_pairs_in_radius(
-        self, radius: float | int = 1
-    ) -> tuple[list[Agent], list[Agent], np.ndarray]:
+        self, radius: float | int = 1, *, return_vectors: bool = False
+    ) -> (
+        tuple[list[Agent], list[Agent], np.ndarray]
+        | tuple[list[Agent], list[Agent], np.ndarray, np.ndarray]
+    ):
         """Return all pairs of agents within a radius of each other, and their distances.
 
         Each pair is returned once. This is much faster than a query for every agent,
@@ -427,10 +435,13 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         Args:
             radius: the radius to search within
+            return_vectors: whether to also return the vectors from the first to the
+                second agents, with one row per pair. On a torus, they take the
+                shortest way.
 
         Returns:
             The first agent of each pair, the second agent of each pair, and the
-            distances between them.
+            distances between them. With ``return_vectors``, also the vectors.
 
         Notes:
             The pairs are a snapshot: they don't change when agents move or are removed.
@@ -454,11 +465,11 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         # KDTree squares the radius, so it also finds pairs for a negative one
         close = distances <= radius
         agents = self.active_agents
-        return (
-            [agents[i] for i in first[close]],
-            [agents[i] for i in second[close]],
-            distances[close],
-        )
+        firsts = [agents[i] for i in first[close]]
+        seconds = [agents[i] for i in second[close]]
+        if return_vectors:
+            return firsts, seconds, distances[close], difference[close]
+        return firsts, seconds, distances[close]
 
     def get_k_nearest_agents(
         self,
@@ -466,14 +477,17 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         k: int = 1,
         *,
         exclude: Agent | None = None,
+        return_vectors: bool = False,
         _in_bounds: bool = False,
-    ) -> tuple[list, np.ndarray]:
+    ) -> tuple[list, np.ndarray] | tuple[list, np.ndarray, np.ndarray]:
         """Return the k nearest agents and their distances to the point.
 
         Args:
             point: the point to search around
             k: the number of agents to return
             exclude: an agent to leave out of the result, typically the one asking
+            return_vectors: whether to also return the vectors from the point to the
+                agents, with one row per agent. On a torus, they take the shortest way.
 
         Notes:
             This method returns exactly k agents, ignoring ties. The agents are
@@ -495,6 +509,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             n -= 1
         # Handle empty space or invalid k
         if n == 0 or k <= 0:
+            if return_vectors:
+                return [], np.array([]), np.empty((0, self.ndims))
             return [], np.array([])
 
         # If fewer agents exist than requested, warn and return all available agents
@@ -514,6 +530,9 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             if ties.size:
                 if ties.size > 1:
                     index = min(ties, key=lambda i: agents[i].unique_id)
+                if return_vectors:
+                    vectors = self._vectors_to(point, [index])
+                    return [agents[index]], dists[[index]], vectors
                 return [agents[index]], dists[[index]]
 
         # np.argpartition expects zero-based index (k-1) and returns the indices
@@ -537,6 +556,8 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         indices = indices[np.lexsort((unique_ids, dists[indices]))]
 
         agents = [agents[i] for i in indices]
+        if return_vectors:
+            return agents, dists[indices], self._vectors_to(point, indices)
         return agents, dists[indices]
 
     def calculate_point_towards(
@@ -567,6 +588,13 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
         if length <= distance or math.isclose(length, distance):
             return target.copy()
         return self._check_point(point + difference * (distance / length))
+
+    def _vectors_to(self, point: ArrayLike, rows) -> np.ndarray:
+        """Return the vectors from a point to the agents in some rows of the positions."""
+        point = np.asanyarray(point)
+        if self.torus:
+            point = self._wrap_point(point)
+        return self._difference(point, self._agent_positions[: self._n_agents][rows])
 
     def _difference(self, point: np.ndarray, targets: np.ndarray) -> np.ndarray:
         """Return the shortest vector from a point to one or more others.

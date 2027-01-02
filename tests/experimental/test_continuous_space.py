@@ -2,6 +2,7 @@
 
 import copy
 import pickle
+from functools import partial
 from unittest.mock import patch
 
 import numpy as np
@@ -1077,9 +1078,51 @@ def test_get_pairs_in_radius_without_pairs(torus, n_agents, radius):
     for _ in range(n_agents):
         ContinuousSpaceAgent(model, space, position=[5, 5])
 
-    firsts, seconds, distances = space.get_pairs_in_radius(radius)
+    firsts, seconds, distances, vectors = space.get_pairs_in_radius(
+        radius, return_vectors=True
+    )
     assert firsts == seconds == []
     assert distances.shape == (0,)
+    assert vectors.shape == (0, 2)
+
+
+@pytest.mark.parametrize("torus", [False, True])
+@pytest.mark.parametrize("ndims", [1, 2, 3])
+def test_return_vectors(torus, ndims):
+    """The vectors belong to the agents that a query returns, and take the shortest way."""
+    model = Model(rng=42)
+    space = ContinuousSpace([[-1, 2]] * ndims, torus=torus, random=model.random)
+    for position in model.rng.uniform(-1, 2, (30, ndims)):
+        ContinuousSpaceAgent(model, space, position=position)
+    space.active_agents[3].remove()
+    agent = space.active_agents[5]
+    point = [2.5 if torus else 1.5] * ndims  # a torus wraps a point outside it
+
+    for start, query in (
+        (agent.position, agent.get_neighbors_in_radius),
+        (agent.position, agent.get_nearest_neighbors),
+        (point, partial(space.get_agents_in_radius, point)),
+        (point, partial(space.get_k_nearest_agents, point)),
+    ):
+        for size in (0, 1, 5):  # the radius, or the number of agents
+            agents, distances = query(size)
+            same_agents, same_distances, vectors = query(size, return_vectors=True)
+            assert same_agents == agents
+            np.testing.assert_array_equal(same_distances, distances)
+            expected = space.calculate_difference_vector(start, agents)
+            np.testing.assert_array_equal(vectors, expected)
+            np.testing.assert_allclose(np.linalg.norm(vectors, axis=1), distances)
+
+    pairs = space.get_pairs_in_radius(1)
+    firsts, seconds, distances, vectors = space.get_pairs_in_radius(
+        1, return_vectors=True
+    )
+    assert (firsts, seconds) == pairs[:2]
+    np.testing.assert_array_equal(distances, pairs[2])
+    assert len(vectors) == len(firsts) > 0
+    for first, second, vector in zip(firsts, seconds, vectors):
+        expected = space.calculate_difference_vector(first.position, [second])
+        np.testing.assert_array_equal([vector], expected)
 
 
 def test_toroidal_difference_vector_half_period():

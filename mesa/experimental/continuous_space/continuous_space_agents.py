@@ -73,12 +73,17 @@ class ContinuousSpaceAgent(Agent):
                 self.space = None
 
     def get_neighbors_in_radius(
-        self, radius: float | int = 1
-    ) -> tuple[list[ContinuousSpaceAgent], np.ndarray]:
+        self, radius: float | int = 1, *, return_vectors: bool = False
+    ) -> (
+        tuple[list[ContinuousSpaceAgent], np.ndarray]
+        | tuple[list[ContinuousSpaceAgent], np.ndarray, np.ndarray]
+    ):
         """Get neighbors within radius.
 
         Args:
             radius: radius within which to look for neighbors
+            return_vectors: whether to also return the vectors to the neighbors, with
+                one row per neighbor. On a torus, they take the shortest way.
 
         Notes:
             The agent itself is excluded, and neighbors are not guaranteed
@@ -91,16 +96,22 @@ class ContinuousSpaceAgent(Agent):
             self.space._agent_positions[self._mesa_index],
             radius=radius,
             exclude=self,
+            return_vectors=return_vectors,
             _in_bounds=True,
         )
 
     def get_nearest_neighbors(
-        self, k: int = 1
-    ) -> tuple[list[ContinuousSpaceAgent], np.ndarray]:
+        self, k: int = 1, *, return_vectors: bool = False
+    ) -> (
+        tuple[list[ContinuousSpaceAgent], np.ndarray]
+        | tuple[list[ContinuousSpaceAgent], np.ndarray, np.ndarray]
+    ):
         """Get the k nearest neighbors.
 
         Args:
             k: the number of nearest neighbors to return
+            return_vectors: whether to also return the vectors to the neighbors, with
+                one row per neighbor. On a torus, they take the shortest way.
 
         Notes:
             The agent itself is excluded. Neighbors are returned nearest
@@ -112,5 +123,6 @@ class ContinuousSpaceAgent(Agent):
             self.space._agent_positions[self._mesa_index],
             k=k,
             exclude=self,
+            return_vectors=return_vectors,
             _in_bounds=True,
         )
