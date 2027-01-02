@@ -1774,6 +1774,100 @@ def test_play_without_threads(mocker):
         rc.close()
 
 
+PRICE = {"price": Slider("Price", value=0, min=0, max=100, step=1)}
+
+
+class Shop(mesa.Model):
+    """Model with a price that a live control can change."""
+
+    def __init__(self):  # noqa: D107
+        super().__init__(rng=42)
+        self.price = 10
+        self.sold_for = []
+
+    def step(self):  # noqa: D102
+        self.sold_for.append(self.price)
+
+    @property
+    def income(self):  # noqa: D102
+        return sum(self.sold_for)
+
+
+def _price(rc):
+    return rc.find(vw.Slider, label="Price").widget
+
+
+def test_live_control_during_a_pause():
+    """A live control shows the value of the attribute, and changes it at once."""
+    model = solara.reactive(Shop())
+    rc = _render_controller(model, live_controls=PRICE)
+    assert _price(rc).v_model == 10
+    _price(rc).v_model = 30
+    assert model.value.price == 30
+    _button(rc, "One time unit").click()
+    assert model.value.sold_for == [30]
+
+    _button(rc, "Reset").click()
+    assert _price(rc).v_model == model.value.price == 10
+
+
+def test_live_control_while_playing(mocker):
+    """A change waits until the events of the running block are done."""
+    mocker.patch("mesa.visualization.solara_viz.force_update")
+
+    class Changed(Shop):
+        def step(self):
+            if self.time == 2:
+                _price(rc).v_model = 30
+            if self.time == 5:
+                _button(rc, "❚❚").click()
+            super().step()
+
+    model = Changed()
+    task = mocker.patch("solara.lab.use_task")
+    rc = _render_controller(model, speed=10, drawings_per_second=5, live_controls=PRICE)
+    try:
+        _button(rc, "▶").click()
+        mocker.patch("mesa.visualization.solara_viz.time.sleep")
+        task.call_args.args[0]()
+        # One block is 2 time units, so the event at time 2 is still in the first one
+        assert model.sold_for == [10, 10, 30, 30, 30]
+    finally:
+        rc.close()
+
+
+def test_live_control_just_before_a_pause(mocker):
+    """A change between the last block and Pause isn't lost."""
+    mocker.patch("mesa.visualization.solara_viz.force_update")
+    model = Shop()
+    task = mocker.patch("solara.lab.use_task")
+    rc = _render_controller(model, live_controls=PRICE)
+
+    def change_and_pause(_):
+        _price(rc).v_model = 30
+        _button(rc, "❚❚").click()
+
+    try:
+        _button(rc, "▶").click()
+        mocker.patch(
+            "mesa.visualization.solara_viz.time.sleep", side_effect=change_and_pause
+        )
+        task.call_args.args[0]()
+        assert model.price == 30
+    finally:
+        rc.close()
+
+
+@pytest.mark.parametrize(
+    ("name", "error"),
+    [("step", ValueError), ("income", AttributeError), ("prize", AttributeError)],
+)
+def test_live_control_needs_an_attribute_that_can_change(name, error):
+    """A method, a read-only property and a missing attribute give an error."""
+    with pytest.raises(error, match=name):
+        _render_controller(Shop(), live_controls={name: PRICE["price"]})
+
+
 def test_replacing_a_playing_model(mocker):
     """A model that replaces a playing one starts paused, and the old one stops."""
     # the play loop redraws from its own thread, which could redraw other tests

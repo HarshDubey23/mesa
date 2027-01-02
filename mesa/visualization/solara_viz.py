@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import copy
 import inspect
 import math
 import threading
@@ -93,6 +94,7 @@ def SolaraViz(
     *,
     speed: float = 10,
     drawings_per_second: float = 10,
+    live_controls: dict[str, Slider | dict] | None = None,
     model_params=None,
     name: str | None = None,
     **console_kwargs,
@@ -122,6 +124,8 @@ def SolaraViz(
             drawing is too slow for this, the page follows the model.
         drawings_per_second: The most often that the page is drawn while it plays.
             It doesn't change the results.
+        live_controls: Inputs that change an attribute of the running model, by the
+            name of the attribute. They start at its current value.
         model_params (dict, optional): Parameters for (re-)instantiating a model.
             Can include user-adjustable parameters and fixed parameters. A fixed value
             is passed on as it is. If the model changes it, make a copy in `__init__`,
@@ -230,6 +234,7 @@ def SolaraViz(
                 model_parameters=reactive_model_parameters,
                 speed=reactive_speed,
                 drawings_per_second=drawings_per_second,
+                live_controls=live_controls,
             )
 
         with solara.Card("Model Parameters"):
@@ -634,6 +639,7 @@ def ModelController(
     model_parameters: dict | solara.Reactive[dict] = None,
     speed: float | solara.Reactive[float] = 10,
     drawings_per_second: float = 10,
+    live_controls: dict[str, Slider | dict] | None = None,
 ):
     """Create controls for model execution (step, play, pause, reset).
 
@@ -647,6 +653,7 @@ def ModelController(
         model_parameters: Reactive parameters for (re-)instantiating a model.
         speed: Time units per second while the model plays.
         drawings_per_second: The most often that the page is drawn while it plays.
+        live_controls: Inputs that change an attribute of the running model.
     """
     playing = solara.use_reactive(False)
     running = solara.use_reactive(not model.value.stopped)
@@ -658,6 +665,8 @@ def ModelController(
     render_context = reacton.core.get_render_context(required=False)
     # The buttons and the play loop run the same model from different threads
     step_lock = solara.use_memo(threading.Lock, [])
+    # What the live controls asked for, until the running block is finished
+    changes = solara.use_ref([])
 
     error_message = solara.use_reactive(None)
     # After an error the model can only be reset, not continued: after an error
@@ -710,11 +719,13 @@ def ModelController(
             ):
                 end_of_events = min(end, next_event_time(played))
                 run(played, lambda model, until=end_of_events: model.run_until(until))
+            make_changes()
             computed = time.perf_counter()
             force_update()
             wait_until_drawn()
             drawing = time.perf_counter() - computed
             yield max(0, started + seconds - time.perf_counter())
+        make_changes()  # asked for since the last block
 
     def play_in_thread():
         try:
@@ -747,6 +758,23 @@ def ModelController(
                 advance(played)
         running.value = not model.value.stopped
 
+    def make_changes():
+        """Set what the live controls asked for, while no event is running."""
+        with step_lock:
+            while changes.current:
+                name, value = changes.current.pop(0)
+                setattr(model.value, name, value)
+
+    def on_live_change(name, value):
+        """Change the model now, or after the running block if it plays."""
+        changes.current.append((name, value))
+        if not playing.value:
+            try:
+                make_changes()
+                force_update()
+            except Exception as e:
+                show_step_error(e)
+
     def on_forward_click(advance):
         """Advance the model, and keep the page if the model raises an error."""
         try:
@@ -761,6 +789,7 @@ def ModelController(
         error_message.set(None)
         needs_reset.value = False
         playing.value = False
+        changes.current.clear()
         _mesa_logger.log(
             10,
             f"creating new {type(model.value)} instance with {model_parameters.value}",
@@ -822,8 +851,39 @@ def ModelController(
                 disabled=playing.value or not running.value or needs_reset.value,
             )
 
+    if live_controls:
+        LiveControls(model.value, live_controls, changes.current, on_live_change)
+
     if error_message.value:
         solara.Error(label=error_message.value)
+
+
+@solara.component
+def LiveControls(model, controls, changes, on_change):
+    """Draw the inputs that change an attribute of the running model."""
+    update_counter.get()
+
+    def check():
+        for name in controls:
+            if callable(value := getattr(model, name)):
+                raise ValueError(f"{name!r} is a method, so it can't be a live control")
+            setattr(model, name, value)  # raises if the attribute can't be changed
+
+    solara.use_memo(check, [id(model)])
+    shown = {name: getattr(model, name) for name in controls} | dict(changes)
+    UserInputs(
+        {name: _start_at(control, shown[name]) for name, control in controls.items()},
+        on_change=on_change,
+    )
+
+
+def _start_at(control: Slider | dict, value: Any) -> Slider | dict:
+    """Return a copy of a control that shows this value."""
+    if isinstance(control, dict):
+        return control | {"value": value}
+    control = copy.copy(control)
+    control.value = value
+    return control
 
 
 def split_model_params(model_params):
