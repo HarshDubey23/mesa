@@ -456,8 +456,15 @@ def ConsoleInput(on_submit, on_up, on_down):
 
 
 @solara.component
-def CommandConsole(model=None, additional_imports=None):
-    """A solara component for executing Python code interactively in the browser."""
+def CommandConsole(model=None, additional_imports=None, run_command=None):
+    """A solara component for executing Python code interactively in the browser.
+
+    Args:
+        model: The model that is called ``model`` in the console.
+        additional_imports: Other objects for the console, by their name.
+        run_command: A function that calls the function it gets, such as one that
+            waits until no event is running. By default a command runs at once.
+    """
     # Initialize state for the console manager
     console_ref = solara.use_ref(None)
     if console_ref.current is None:
@@ -476,7 +483,10 @@ def CommandConsole(model=None, additional_imports=None):
     refresh, set_refresh = solara.use_state(0)
 
     def handle_code_execution(code, set_input_text):
-        console_ref.current.execute_code(code, set_input_text)
+        def command():
+            console_ref.current.execute_code(code, set_input_text)
+
+        command() if run_command is None else run_command(command)
         set_refresh(refresh + 1)
 
     def handle_up(current_text, set_input_text):

@@ -239,6 +239,17 @@ def SolaraViz(
     start_values = solara.use_memo(lambda: _start_values(model_params), dependencies=[])
     reactive_model_parameters = solara.use_reactive(start_values)
     used_parameters = solara.use_reactive(start_values)
+    # The buttons, the play loop and the console use the same model from other threads
+    step_lock = solara.use_memo(threading.Lock, [])
+    # Where the model started, until a live control or the console may have changed it
+    model_start = solara.use_ref((model.value.time, model.value._events_run))
+
+    def run_command(command):
+        """Run a command of the console while no event is running."""
+        with step_lock:
+            model_start.current = None
+            command()
+
     reactive_speed = solara.use_reactive(speed)
 
     # Make a copy of the components to avoid modifying the original list
@@ -282,6 +293,8 @@ def SolaraViz(
                 drawings_per_second=drawings_per_second,
                 live_controls=live_controls,
                 used_parameters=used_parameters,
+                step_lock=step_lock,
+                model_start=model_start,
                 until=math.inf if config is None else config.until,
             )
             if changed := _changed(
@@ -312,7 +325,11 @@ def SolaraViz(
             display_components.remove(CommandConsole)
             additional_imports = console_kwargs.get("additional_imports", {})
             with solara.Card("Command Console"):
-                CommandConsole(model.value, additional_imports=additional_imports)
+                CommandConsole(
+                    model.value,
+                    additional_imports=additional_imports,
+                    run_command=run_command,
+                )
 
     # Render the main components view
     ComponentsView(display_components, model.value)
@@ -711,6 +728,8 @@ def ModelController(
     drawings_per_second: float = 10,
     live_controls: dict[str, Slider | dict] | None = None,
     used_parameters: dict | solara.Reactive[dict] | None = None,
+    step_lock: threading.Lock | None = None,
+    model_start: solara.Ref | None = None,
     until: float = math.inf,
 ):
     """Create controls for model execution (step, play, pause, reset).
@@ -727,6 +746,9 @@ def ModelController(
         drawings_per_second: The most often that the page is drawn while it plays.
         live_controls: Inputs that change an attribute of the running model.
         used_parameters: The parameters that the current model was made with.
+        step_lock: Held while the model runs, so the console can wait for it.
+        model_start: The time and number of events at which the current model started,
+            or None if something else than an event may have changed it.
         until: The time at which the page pauses. Play then continues after it.
     """
     playing = solara.use_reactive(False)
@@ -739,11 +761,12 @@ def ModelController(
     if used_parameters is None:
         used_parameters = {}
     used_parameters = solara.use_reactive(used_parameters)
-    # Where the model started, until somebody changes it with a live control
-    start = solara.use_ref((model.value.time, model.value._events_run))
+    own_start = solara.use_ref((model.value.time, model.value._events_run))
+    start = own_start if model_start is None else model_start
     render_context = reacton.core.get_render_context(required=False)
     # The buttons and the play loop run the same model from different threads
-    step_lock = solara.use_memo(threading.Lock, [])
+    own_lock = solara.use_memo(threading.Lock, [])
+    step_lock = own_lock if step_lock is None else step_lock
     # What the live controls asked for, until the running block is finished
     changes = solara.use_ref([])
 

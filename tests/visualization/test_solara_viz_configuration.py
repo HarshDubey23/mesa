@@ -1,5 +1,7 @@
 """Tests for a page that starts from a RunConfiguration and a scenario."""
 
+import threading
+
 import ipyvuetify as vw
 import numpy as np
 import pytest
@@ -8,7 +10,7 @@ import solara
 from mesa import Model
 from mesa.experimental.scenarios import RunConfiguration
 from mesa.scenarios import Scenario
-from mesa.visualization import Slider, SolaraViz
+from mesa.visualization import CommandConsole, Slider, SolaraViz
 
 
 class Town(Scenario):
@@ -65,6 +67,12 @@ class Page:
     def click(self, label):
         """Click a button."""
         self.rc.find(vw.Btn, children=[label]).widget.click()
+
+    def run_in_console(self, command):
+        """Type a command in the console, and press Enter."""
+        field = self.rc.find(vw.TextField, id="console-input").widget
+        field.v_model = command
+        field.fire_event("keypress.enter", None)
 
     @property
     def messages(self):
@@ -161,6 +169,52 @@ def test_a_live_control_keeps_the_model():
     page.click("One time unit")
     assert page.model is first
     assert first.tax == 4
+    page.rc.close()
+
+
+def test_the_console_keeps_the_model():
+    """A command can have changed the model, so Play doesn't make a new one."""
+    page = Page(scenario=Town(rng=5), controls=people(), components=[CommandConsole])
+    first = page.model
+    page.change("People", 30)
+    page.run_in_console("model.tax = 4")
+    page.click("One time unit")
+    assert page.model is first
+    assert first.tax == 4
+    page.click("Reset")
+    page.change("People", 40)
+    page.click("One time unit")
+    assert page.model.scenario.people == 40
+    page.rc.close()
+
+
+def test_the_console_waits_until_no_event_is_running(task):
+    """A command never sees a step that is only half done."""
+    commands = []
+
+    class Halfway(TownModel):
+        moving = seen = False
+
+        def step(self):
+            self.moving = True
+            if self.time == 3:
+                command = threading.Thread(
+                    target=page.run_in_console, args=("model.seen = model.moving, 1",)
+                )
+                command.start()
+                command.join(0.2)
+                commands.append(command)
+            self.moving = False
+
+    page = Page(
+        RunConfiguration(Halfway, until=10),
+        scenario=Town(),
+        components=[CommandConsole],
+    )
+    play(page, task)
+    [command] = commands
+    command.join(10)
+    assert page.model.seen == (False, 1)
     page.rc.close()
 
 
